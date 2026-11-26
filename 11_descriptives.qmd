@@ -25,7 +25,7 @@ Note that we exclude 164 twins/families with only a single twin in the analyses.
 #| label: load-data
 #| output: false
 
-source("0_load_data.R")
+source("0_load_data_with_pgs.R")                                                # sources 0_load_data.R and adds the PGS to df
 
 df = df %>% 
   filter(!(randomfamid %in% exclude_fams_onesib)) 
@@ -34,7 +34,7 @@ df = df %>%
 
 # Descriptive Statistics: All Study Variables
 
-The table below lists every variable used across the analyses, grouped into four panels: (A) baseline variables used to predict later participation and for IP weighting, (B) participation indicators at each wave (1 = participated, 0 = did not), (C) toddlerhood outcome measures (RQ2), and (D) adolescent outcome measures (RQ2-3). For each variable we report a short label, a description, the TEDS variable code (an asterisk denotes a code that was recoded/renamed from the raw TEDS data), the observed range or factor levels, the mean and variance, the number of non-missing observations, and the study wave at which it was collected.
+The table below lists every variable used across the analyses, grouped into five panels: (A) baseline variables used to predict later participation and for IP weighting, (B) participation indicators at each wave (1 = participated, 0 = did not), (C) toddlerhood outcome measures (RQ2), (D) adolescent outcome measures (RQ2-3), and (E) polygenic scores (PGS). PGS are available only for genotyped twins of White ethnic origin. They were residualised on the first 10 genetic principal components and standardised to mean 0 and SD 1 in the PGS analysis sample, with each MZ twin weighted 0.5 so that every genotype counts once. The means and variances in the table count every twin, and therefore each MZ genotype twice, so they differ slightly from 0 and 1 (by at most .01). For each variable we report a short label, a description, the TEDS variable code (an asterisk denotes a code that was recoded/renamed from the raw TEDS data), the observed range or factor levels, the mean and variance, the number of non-missing observations, and the study wave at which it was collected.
 
 ```{r}
 #| label: variable-tables
@@ -237,15 +237,66 @@ v_rq3 = data.frame(
   `Study Wave` = sapply(rq6y, get_study_wave)
 )
 
+# Polygenic scores (twin's own score; ordered as in the PGS plots)
+pgs_gwas = c(
+  "EA4_no23andme_Okbay2022"             = "Okbay et al., 2022",
+  "Cognitive_Demange2021"               = "Demange et al., 2021",
+  "ExecutiveFunction_Hatoum2022"        = "Hatoum et al., 2022",
+  "MDD_no23andme_Adams2024"             = "Adams et al., 2024",
+  "Anxiety_Purves2019"                  = "Purves et al., 2019",
+  "Neuroticism_no23andme_Nagel2018"     = "Nagel et al., 2018",
+  "ADHD_Demontis2023"                   = "Demontis et al., 2023",
+  "Externalizing_Linner2021"            = "Karlsson Linnér et al., 2021",
+  "ASD_Grove2019"                       = "Grove et al., 2019",
+  "Schizophrenia_Trubetskoy2022"        = "Trubetskoy et al., 2022",
+  "Risk_RiskTolerance_Linner2019_FRCT1" = "Karlsson Linnér et al., 2019",
+  "SocDepriv_Hill2016_FRCT1"            = "Hill et al., 2016"
+)
+
+pgs_table_lookup = pgs_lookup[match(pgs_order, pgs_lookup$label), ]
+pgs_table_vars   = paste0(pgs_table_lookup$short, "1")
+
+testthat::test_that("All PGS included in descriptives table", {
+  testthat::expect_setequal(pgs_table_vars, pgs_vars1)
+  testthat::expect_true(all(pgs_table_lookup$raw %in% names(pgs_gwas)))
+})
+
+v_pgs = data.frame(
+  `Short Label` = paste0("PGS ", pgs_table_lookup$label),
+  Description   = paste0(
+    "Polygenic score for ", tolower(pgs_table_lookup$label),
+    " (GWAS: ", pgs_gwas[pgs_table_lookup$raw], "), residualised on genetic PCs 1-10 and standardised",
+    ifelse(pgs_table_lookup$short == "pgs_anx", "; sign reversed so higher = higher genetic propensity for anxiety", "")
+  ),
+  `Teds Code` = paste0(pgs_table_lookup$raw, "*"),
+  `Range or Level` = sapply(pgs_table_vars, function(var) {
+    paste0(round(min(df[[var]], na.rm = TRUE), 2), " — ", round(max(df[[var]], na.rm = TRUE), 2))
+  }),
+  Mean = get_mean_col(pgs_table_vars, df),
+  Variance = get_var_col(pgs_table_vars, df),
+  N = sapply(pgs_table_vars, function(var) {
+    sum(!is.na(df[[var]]))
+  }),
+  `Study Wave` = "Genotyped"
+)
+
 # Combine all v_rq dataframes with row indices for grouping
 v_rq1x_indexed = cbind(row_group = "RQ1 Variables", row_id = 1:nrow(v_rq1x), v_rq1x)
 v_rq1y_indexed = cbind(row_group = "RQ1 Outcome Variables", row_id = (nrow(v_rq1x)+1):(nrow(v_rq1x)+nrow(v_rq1y)), v_rq1y)
 v_rq2_indexed = cbind(row_group = "RQ2 Variables", row_id = (nrow(v_rq1x)+nrow(v_rq1y)+1):(nrow(v_rq1x)+nrow(v_rq1y)+nrow(v_rq2)), v_rq2)
 v_rq3_indexed = cbind(row_group = "RQ3 Variables", row_id = (nrow(v_rq1x)+nrow(v_rq1y)+nrow(v_rq2)+1):(nrow(v_rq1x)+nrow(v_rq1y)+nrow(v_rq2)+nrow(v_rq3)), v_rq3)
 
-v_rq_combined = rbind(v_rq1x_indexed, v_rq1y_indexed, v_rq2_indexed, v_rq3_indexed)
+n_before_pgs  = nrow(v_rq1x) + nrow(v_rq1y) + nrow(v_rq2) + nrow(v_rq3)
+v_pgs_indexed = cbind(row_group = "PGS Variables", row_id = (n_before_pgs + 1):(n_before_pgs + nrow(v_pgs)), v_pgs)
+
+v_rq_combined = rbind(v_rq1x_indexed, v_rq1y_indexed, v_rq2_indexed, v_rq3_indexed, v_pgs_indexed)
+rownames(v_rq_combined) = NULL
 
 gt(v_rq_combined) %>%
+  tab_row_group(
+    label = "E) Polygenic Scores (genotyped twins of White ethnic origin)",
+    rows = row_group == "PGS Variables"
+  ) %>%
   tab_row_group(
     label = "D) RQ2-3 Adolescence Measures",
     rows = row_group == "RQ3 Variables"
@@ -290,7 +341,7 @@ gt(v_rq_combined) %>%
     locations = cells_row_groups()
   ) %>%
   tab_footnote(
-    footnote = "Note. MFQ = Mood and Feelings Questionnaire; SDQ = Strengths and Difficulties Questionnaire; GCSE = General Certificate of Secondary Education; KS3 = Key Stage 3; GAD-D = Generalized Anxiety Disorder scale; PARCA = Parent Report of Children's Abilities; MZ = Monozygotic; DZ = Dizygotic; HNC = Higher National Certificate; HND = Higher National Diploma; CSE = Certificate of Secondary Education."
+    footnote = "Note. MFQ = Mood and Feelings Questionnaire; SDQ = Strengths and Difficulties Questionnaire; GCSE = General Certificate of Secondary Education; KS3 = Key Stage 3; GAD-D = Generalized Anxiety Disorder scale; PARCA = Parent Report of Children's Abilities; MZ = Monozygotic; DZ = Dizygotic; HNC = Higher National Certificate; HND = Higher National Diploma; CSE = Certificate of Secondary Education; PGS = polygenic score; GWAS = genome-wide association study; PCs = principal components; ADHD = attention-deficit/hyperactivity disorder."
   )
 
 ```
@@ -380,9 +431,9 @@ save_plot("11_participation_rates_twinlevel", width = 6, height = 4)
 
 #### Twin Concordance
 
-NOTE THAT WE REMOVE COHORTS 2 & 3
+NOTE THAT WE REMOVE COHORTS 3 & 4 (for waves where they were not all eligible).
 
-ALSO FOR CORRELATIONS - I SHOULD FILTER BY TWIN == 1! 
+The data are double-entered (one row per twin), so we keep `twin == 1` to get one row per family. Participation rates are computed over both twins' columns (so every twin counts once), and co-twin concordance is the tetrachoric correlation between twin 1's and twin 2's participation indicators. Where a 2x2 table has an empty cell (e.g., co-twins almost always both participate or both don't), `psych::tetrachoric` replaces the zero with 0.5, which gives estimates at or near 1.
 
 ```{r}
 #| label: twin-concordance
@@ -392,18 +443,26 @@ vars_to_na = c("btwdata","ctwdata", "gcdata","icdata","jcdata","pcwebdata")
 df_cohort34_removed = df %>%
   mutate(
       across(starts_with(vars_to_na), ~ ifelse(cohort %in% c("Cohort 3: twins born Sep-95 to Aug-96","Cohort 4: twins born Sep-96 to Dec-96"), NA, .))
-    )
+    ) %>%
+  filter(twin == 1)                                                             # one row per family
+
+stopifnot(!anyDuplicated(df_cohort34_removed$randomfamid))
+
+# Tetrachoric correlation between two 0/1 vectors (pairwise complete cases)
+tetrachoric_r = function(x, y) {
+  ok = !is.na(x) & !is.na(y)
+  tryCatch(
+    as.numeric(psych::tetrachoric(data.frame(x = x[ok], y = y[ok]))$rho[1, 2]),
+    error = function(e) NA_real_
+  )
+}
 
 plot_data = map_dfr(rq1y_twin, function(var){
-  df_cohort34_removed %>% 
+  df_cohort34_removed %>%
     group_by(sexzyg) %>%
     summarise(
-      mean = mean(.data[[paste0(var,"1")]], na.rm = TRUE),
-      cor  = cor(x=.data[[paste0(var,"1")]], y=.data[[paste0(var,"2")]], use = "pairwise.complete.obs")
-    # cor  = {
-    #   group_data <- cur_data()
-    #   as.numeric(psych::tetrachoric(x=group_data[paste0(var,1:2)])$rho)[2]
-    # }
+      mean = mean(c(.data[[paste0(var,"1")]], .data[[paste0(var,"2")]]), na.rm = TRUE),
+      cor  = tetrachoric_r(.data[[paste0(var,"1")]], .data[[paste0(var,"2")]])
     ) %>%
     ungroup() %>%
     mutate(variable = var)
