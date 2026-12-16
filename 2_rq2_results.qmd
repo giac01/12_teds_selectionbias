@@ -613,7 +613,14 @@ y_var = str_extract(x, "\\S+$")
 rm(test_correlation_matrix,x)
 ```
 
-## Plot changes in correlations
+## Toddlerhood Outcomes: Change in Correlations (Plot) {#plot-changes-in-correlations}
+
+Each panel shows, for one attrition time point, the change in the correlation between each pair of toddlerhood variables (r<sub>attritioned</sub> − r<sub>original</sub>), estimated with the clustered bootstrap. Every cell shows the estimated change.
+
+- **Colour:** cells are coloured only where the change is significant before correction for multiple comparisons (p<sub>uncorrected</sub> < .05): red for increases and blue for decreases, with darker shades for larger changes (the scale is capped at ±.08). Cells with non-significant changes are white.
+- **Text:** changes that stay significant after Bonferroni-Holm correction (p<sub>Holm</sub> < .05, corrected across the 45 correlations within each attrition time point) are shown in larger bold black text. All other changes are shown in small grey text.
+
+A coloured cell with small grey text is therefore significant only before correction.
 
 ```{r}
 
@@ -647,36 +654,61 @@ correlation_comparisons = split(correlation_comparisons_df, correlation_comparis
 correlation_comparisons = lapply(correlation_comparisons, function(x) select(x, -.dataset))
 names(correlation_comparisons) = rq1y_twin1[as.numeric(names(correlation_comparisons))]
 
-library(patchwork)
+## Heatmap in the same format as manuscript Fig. 4 (14_pgs_B_results.qmd):
+## every cell shows its change in correlation; cells are coloured only where
+## p_unadj < .05 (white otherwise); Holm-significant changes (p_Holm < .05,
+## corrected across the 45 correlations within each attrition time point) are
+## shown in larger bold black text, others in small grey text.
+rq2_cor_changes = correlation_comparisons_df %>%
+  mutate(
+    wave_label = factor(rq1y_twin_labels_clean_extrashort[.dataset],
+                        levels = rq1y_twin_labels_clean_extrashort),
+    position_1 = match(x_var, rq2y),
+    position_2 = match(y_var, rq2y),
+    # Variable that comes first in rq2y goes on the x axis, the other on the y axis (lower triangle)
+    x_label    = factor(rq2y_labels_short[pmin(position_1, position_2)], levels = rq2y_labels_short),
+    y_label    = factor(rq2y_labels_short[pmax(position_1, position_2)], levels = rev(rq2y_labels_short)),
+    cell_label = gsub("^(-?)0\\.", "\\1.", sprintf("%.2f", round(y, 2) + 0)),  # e.g. -.07; + 0 turns -0 into 0 so no "-.00"
+    fill_value = ifelse(pval < 0.05, y, 0)
+  )
 
-plots = lapply(1:length(correlation_comparisons), function(i) {
-  correlation_comparisons[[i]] %>%
-    plot_lower_triangular_matrix2(
-      variables = rq2y,
-      labels    = rq2y_labels_short,
-      title     = rq1y_twin_labels_clean_extrashort[i],
-      caption   = NULL,
-      p_col     = "pval_adj",
-      method    = "none"
-                  )
+testthat::test_that("45 correlation changes per time point, all in the lower triangle", {
+  testthat::expect_equal(nrow(rq2_cor_changes), 45 * length(rq1y_twin1))
+  testthat::expect_false(anyNA(rq2_cor_changes$x_label))
+  testthat::expect_false(anyNA(rq2_cor_changes$wave_label))
+  testthat::expect_true(all(rq2_cor_changes$position_1 != rq2_cor_changes$position_2))
 })
 
-patchwork::wrap_plots(
-  plots,
-  ncol = 3) +
-  plot_annotation(
-    title = "Change in Correlation",
-    subtitle = expression(Cor[attritioned] ~ - ~ Cor[original]),
-    theme = theme(
-      plot.title = element_text(hjust = 0.5, size = 16, face = "bold"),
-      plot.subtitle = element_text(hjust = 0.5, size = 16, face = "bold")
-    )
+ggplot(rq2_cor_changes, aes(x = x_label, y = y_label, fill = fill_value)) +
+  geom_tile(colour = "white") +
+  # Non-significant changes: small grey text; Holm-significant changes: larger bold black text
+  geom_text(data = ~ filter(.x, pval_adj >= 0.05), aes(label = cell_label), size = 2.6, colour = "grey55") +
+  geom_text(data = ~ filter(.x, pval_adj <  0.05), aes(label = cell_label), size = 3.8, fontface = "bold", colour = "black") +
+  facet_wrap(~ wave_label, ncol = 3, dir = "h",
+             labeller = function(labels) {
+               list(lapply(as.character(labels$wave_label), function(w) {
+                 as.expression(bquote(bold(.(paste0("Attritioned at ", w, ":"))) ~
+                                        r[attritioned] - r[original]))
+               }))
+             }) +
+  scale_x_discrete(drop = FALSE) +
+  scale_y_discrete(drop = FALSE) +
+  scale_fill_gradient2(low = "#2166ac", mid = "white", high = "#d73027", midpoint = 0,
+                       limits = c(-0.08, 0.08), oob = scales::squish) +
+  labs(x = NULL, y = NULL) +
+  theme_minimal() +
+  theme(
+    axis.text.x     = element_text(angle = 45, hjust = 1, size = 8),
+    axis.text.y     = element_text(size = 8),
+    panel.grid      = element_blank(),
+    strip.text      = element_text(size = 11),
+    legend.position = "none"
   )
 
 save_plot(
-  "2_rq2_2_correlations", width = 18, height = 18)
-  
-  
+  "2_rq2_2_correlations", width = 14, height = 14)
+
+
 
 ```
 
@@ -685,7 +717,7 @@ save_plot(
 
 ## Toddlerhood Outcomes: Correlations
 
-Below is a results table for the change in correlations. For every pair of toddlerhood outcomes, we compare the correlation in the attritioned sample to the correlation in the original sample (row groups = attrition timepoint), reporting the difference with bootstrap 95% CIs and unadjusted/Bonferroni-Holm adjusted p-values; significant increases are shaded green and decreases red.
+Below is a results table for the change in correlations. For every pair of toddlerhood outcomes, we compare the correlation in the attritioned sample to the correlation in the original sample (row groups = attrition timepoint), reporting the difference with bootstrap 95% CIs and uncorrected/Bonferroni-Holm corrected p-values; significant increases are shaded green and decreases red.
 
 ```{r}
 
@@ -709,7 +741,7 @@ cor_table = bind_rows(correlation_comparisons, .id = "timepoint") %>%
     y = "Est",
     ymin = "LB",
     ymax = "UB",
-    pval = md("p<sub>unadj</sub>"),
+    pval = md("p<sub>uncorrected</sub>"),
     pval_adj = md("p<sub>adj</sub>")
   ) %>%
 
@@ -874,7 +906,7 @@ bind_rows(correlation_comparisons, .id = "timepoint") %>%
 
 # ACE Comparison
 
-## Count of significant ACE differences (unadjusted)
+## Count of significant ACE differences (p<sub>uncorrected</sub> < .05)
 
 ```{r}
 bootstrap_summary_df_ace %>%
@@ -886,7 +918,7 @@ bootstrap_summary_df_ace %>%
   )
 ```
 
-## ACE differences tables (p(unadjusted) < .05)
+## ACE differences tables (p<sub>uncorrected</sub> < .05)
 
 ```{r}
 
@@ -918,7 +950,7 @@ bootstrap_summary_df_ace %>%
     y = "Est",
     ymin = "LB",
     ymax = "UB",
-    pval = md("p<sub>unadj</sub>"),
+    pval = md("p<sub>uncorrected</sub>"),
     pval_adj = md("p<sub>adj</sub>")
   ) %>%
   tab_spanner(
@@ -946,11 +978,11 @@ bootstrap_summary_df_ace %>%
     locations = cells_footnotes()
   ) %>%
   tab_footnote(
-    footnote = md("<em>Note.</em> Est = Estimate, LB = Lower Bound 95% CI, UB = Upper Bound 95% CI, Par = ACE Parameter. Only effects with p<sub>unadjusted</sub> < .05 are shown."),
+    footnote = md("<em>Note.</em> Est = Estimate, LB = Lower Bound 95% CI, UB = Upper Bound 95% CI, Par = ACE Parameter. Only effects with p<sub>uncorrected</sub> < .05 are shown."),
     placement = "right"
   ) %>%
   tab_footnote(
-    footnote = "P values are Bonferroni-Holm adjusted within each sex, parameter, and timepoint",
+    footnote = "P values are Bonferroni-Holm adjusted within each timepoint, across both sexes, the A, C and E components and all outcomes (54 tests)",
     locations = cells_column_labels(columns = pval_adj),
     placement = "right"
   ) %>%
@@ -960,13 +992,15 @@ bootstrap_summary_df_ace %>%
 
 ## Toddlerhood Outcomes: ACE Estimates and Differences
 
-The table below compares the ACE (Additive genetic, shared environment, non-shared environment) variance component estimates from twin models fitted to the original vs. attritioned toddlerhood samples, separately by sex and attrition timepoint. For each outcome and component (A, C, E) it shows the original and attritioned estimates, their difference with bootstrap 95% CI, and a Bonferroni-Holm adjusted p-value (adjusted within each sex/parameter/timepoint group); significant differences are highlighted green.
+The table below compares the ACE (Additive genetic, shared environment, non-shared environment) variance component estimates from twin models fitted to the original vs. attritioned toddlerhood samples, separately by sex and attrition timepoint. For each outcome and component (A, C, E) it shows the original and attritioned estimates, their difference with bootstrap 95% CI, and a Bonferroni-Holm adjusted p-value (adjusted within each attrition timepoint, across the 54 components tested at that timepoint); significant differences are highlighted green.
+
+In total, we tested changes in 486 ACE variance components for the toddlerhood outcomes: 9 variables × 9 attrition timepoints × 2 sexes × 3 components (A, C, E). Maternal education is not included, as it is a family-level variable.
 
 ```{r}
 
 bootstrap_summary_df_ace %>%
   filter(par %in% c("a","c","e")) %>%
-  group_by(dataset_label) %>%
+  group_by(dataset_label, group) %>%                                              # Holm family: time point (both sexes, A/C/E, all outcomes = 54 tests); grouping by `group` keeps the Original/Attritioned p values (tests against 0, not shown) out of the Difference family
   mutate(
     pval = stats::p.adjust(pval, method = "holm"),
   ) %>%
@@ -1116,7 +1150,7 @@ bootstrap_summary_df_ace %>%
     locations = cells_body(columns = n_neg, rows = n_neg == n)
   ) %>%
   tab_footnote(
-    footnote = md("<em>Note.</em> N = number of sex × timepoint combinations. N &uarr; / N &darr; = number with positive/negative change (Attritioned − Original). N sig = number with p<sub>unadj</sub> < 0.05. Cells highlighted when all combinations agree in direction."),
+    footnote = md("<em>Note.</em> N = number of sex × timepoint combinations. N &uarr; / N &darr; = number with positive/negative change (Attritioned − Original). N sig = number with p<sub>uncorrected</sub> < 0.05. Cells highlighted when all combinations agree in direction."),
     placement = "right"
   )
 ```
@@ -1269,6 +1303,8 @@ save_plot("2_rq2_ace_comparison_by_timepoint", width = 21, height = 9, trim = FA
 # Supplementary Analyses 
 
 ## Effect of attritioning on sample sizes
+
+Number of twins with data on each toddlerhood outcome in the original sample and in each attritioned sample (i.e., keeping only twins who also took part at that later time point), with the percentage of the original sample in brackets.
 
 ```{r}
 

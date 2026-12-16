@@ -190,9 +190,9 @@ variable_comparisons_df %>%
 
   # Rename columns under each spanner
   cols_label(
-    y_md = "Est", ymin_md = "LB", ymax_md = "UB", pval_md = md("p<sub>unadj</sub>"), pval_adj_md = md("p<sub>adj</sub>"),
-    y_smd = "Est", ymin_smd = "LB", ymax_smd = "UB", pval_smd = md("p<sub>unadj</sub>"), pval_adj_smd = md("p<sub>adj</sub>"),
-    y_var = "Est", ymin_var = "LB", ymax_var = "UB", pval_var = md("p<sub>unadj</sub>"), pval_adj_var = md("p<sub>adj</sub>")
+    y_md = "Est", ymin_md = "LB", ymax_md = "UB", pval_md = md("p<sub>uncorrected</sub>"), pval_adj_md = md("p<sub>adj</sub>"),
+    y_smd = "Est", ymin_smd = "LB", ymax_smd = "UB", pval_smd = md("p<sub>uncorrected</sub>"), pval_adj_smd = md("p<sub>adj</sub>"),
+    y_var = "Est", ymin_var = "LB", ymax_var = "UB", pval_var = md("p<sub>uncorrected</sub>"), pval_adj_var = md("p<sub>adj</sub>")
   ) %>%
 
   # Format numbers
@@ -564,7 +564,7 @@ save_plot(
 
 ### Adolescent Outcomes: Correlations
 
-The table below shows, for each pair of adolescent outcomes, the difference between the correlation in the attritioned sample and the correlation in the original sample (row groups = attrition timepoint), with bootstrap 95% CIs and unadjusted/Bonferroni-Holm adjusted p-values; significant increases are shaded green and decreases red.
+The table below shows, for each pair of adolescent outcomes, the difference between the correlation in the attritioned sample and the correlation in the original sample (row groups = attrition timepoint), with bootstrap 95% CIs and uncorrected/Bonferroni-Holm corrected p-values; significant increases are shaded green and decreases red.
 
 ```{r}
 #| label: cor-gt-table
@@ -588,7 +588,7 @@ cor_table = bind_rows(correlation_comparisons, .id = "timepoint") %>%
     y = "Est",
     ymin = "LB",
     ymax = "UB",
-    pval = md("p<sub>unadj</sub>"),
+    pval = md("p<sub>uncorrected</sub>"),
     pval_adj = md("p<sub>adj</sub>")
   ) %>%
 
@@ -824,7 +824,9 @@ ace_estimates %>%
 
 ### Adolescent Outcomes: Attritioned vs. Original ACE Estimates
 
-The table below compares the ACE (Additive genetic, shared environment, non-shared environment) variance component estimates from twin models fitted to the original vs. attritioned adolescent samples, separately by sex and attrition timepoint. For each outcome and component (A, C, E) it shows the original and attritioned estimates, their difference with bootstrap 95% CI, and a Bonferroni-Holm adjusted p-value (adjusted within each dataset group); significant differences are highlighted green. This mirrors the format of the [Toddlerhood Outcomes ACE Estimates and Differences table](2_rq2_results.html#toddlerhood-outcomes-ace-estimates-and-differences).
+The table below compares the ACE (Additive genetic, shared environment, non-shared environment) variance component estimates from twin models fitted to the original vs. attritioned adolescent samples, separately by sex and attrition timepoint. For each outcome and component (A, C, E) it shows the original and attritioned estimates, their difference with bootstrap 95% CI, and a Bonferroni-Holm adjusted p-value (adjusted within each attrition timepoint, across the 24 components tested at that timepoint); significant differences are highlighted green.
+
+In total, we tested changes in 96 ACE variance components for the adolescent outcomes: 4 variables × 4 attrition timepoints (Year 21, Year 26 questionnaire, Year 26 web test and genotyping) × 2 sexes × 3 components (A, C, E). This mirrors the format of the [Toddlerhood Outcomes ACE Estimates and Differences table](2_rq2_results.html#toddlerhood-outcomes-ace-estimates-and-differences).
 
 ```{r}
 #| label: ace-diff-table
@@ -995,7 +997,7 @@ ace_differences_tbl %>%
     locations = cells_body(columns = n_neg, rows = n_neg == n)
   ) %>%
   tab_footnote(
-    footnote = md("<em>Note.</em> N = number of sex × timepoint combinations (max 6). N &uarr; / N &darr; = number with positive/negative change (Attritioned − Original). N sig = number with p<sub>unadj</sub> < 0.05. Cells highlighted when all combinations agree in direction."),
+    footnote = md("<em>Note.</em> N = number of sex × timepoint combinations (max 6). N &uarr; / N &darr; = number with positive/negative change (Attritioned − Original). N sig = number with p<sub>uncorrected</sub> < 0.05. Cells highlighted when all combinations agree in direction."),
     placement = "right"
   )
 ```
@@ -1191,7 +1193,7 @@ ace_differences_tbl %>%
     y = "Diff",
     ymin = "Lower",
     ymax = "Upper",
-    pval = md("p<sub>unadj</sub>"),
+    pval = md("p<sub>uncorrected</sub>"),
     pval_adj = md("p<sub>adj</sub>")
   ) %>%
   tab_spanner(

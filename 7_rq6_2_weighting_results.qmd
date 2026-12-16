@@ -209,9 +209,9 @@ weighted_comparisons_df %>%
 
   # Rename columns under each spanner
   cols_label(
-    y_md = "Est", ymin_md = "LB", ymax_md = "UB", pval_md = md("p<sub>unadj</sub>"), pval_adj_md = md("p<sub>adj</sub>"),
-    y_smd = "Est", ymin_smd = "LB", ymax_smd = "UB", pval_smd = md("p<sub>unadj</sub>"), pval_adj_smd = md("p<sub>adj</sub>"),
-    y_var = "Est", ymin_var = "LB", ymax_var = "UB", pval_var = md("p<sub>unadj</sub>"), pval_adj_var = md("p<sub>adj</sub>")
+    y_md = "Est", ymin_md = "LB", ymax_md = "UB", pval_md = md("p<sub>uncorrected</sub>"), pval_adj_md = md("p<sub>adj</sub>"),
+    y_smd = "Est", ymin_smd = "LB", ymax_smd = "UB", pval_smd = md("p<sub>uncorrected</sub>"), pval_adj_smd = md("p<sub>adj</sub>"),
+    y_var = "Est", ymin_var = "LB", ymax_var = "UB", pval_var = md("p<sub>uncorrected</sub>"), pval_adj_var = md("p<sub>adj</sub>")
   ) %>%
 
   # Format numbers
@@ -583,7 +583,7 @@ cor_table = bind_rows(correlation_comparisons, .id = "timepoint") %>%
     y = "Est",
     ymin = "LB",
     ymax = "UB",
-    pval = md("p<sub>unadj</sub>"),
+    pval = md("p<sub>uncorrected</sub>"),
     pval_adj = md("p<sub>adj</sub>")
   ) %>%
 
@@ -807,7 +807,7 @@ ace_differences_tbl %>%
     y = "Diff",
     ymin = "Lower",
     ymax = "Upper",
-    pval = md("p<sub>unadj</sub>"),
+    pval = md("p<sub>uncorrected</sub>"),
     pval_adj = md("p<sub>adj</sub>")
   ) %>%
   tab_spanner(

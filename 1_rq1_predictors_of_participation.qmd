@@ -19,7 +19,9 @@ editor_options:
 
 In this script, we use data collected at Y2 to predict attrition and most of the later time points. 
 
-Analyses run in docker container bignardig/tidyverse451:v7 
+Analyses run in docker container bignardig/tidyverse451:v8
+
+Updated on 25-Nov-2026: the long (one row per twin) dataset now uses each twin's own sex and medical risk, keeps only twins remaining after exclusions, and no longer imputes participation outcomes.
 
 Updated on 8-Jan-2026 to replace household variable with derived single parent variable. 
 
@@ -31,13 +33,35 @@ Updated on 8-Jan-2026 to replace household variable with derived single parent v
 source("0_load_data.R")
 set.seed(1)
 
-df_rq1 = df %>%
-  filter(twin == 1) %>%
+df_rq1x = df %>%
   filter(acontact == 1) %>%
-  select(all_of(c("cohort",rq1x, rq1y_twin1, rq1y_twin2)))
+  select(all_of(rq1x))
 
-df_rq1x = df_rq1 %>% 
-  select(all_of(rq1x)) 
+# Wide data (one row per family) for imputation. Twin-specific predictors and
+# outcomes get one column per twin (e.g. sex1_1, sex1_2); family-level
+# predictors are taken from the first available twin.
+twin_vars   = c("sex1", "atwmed1")
+family_vars = setdiff(rq1x, twin_vars)
+
+df_rq1_twin = df %>%
+  filter(acontact == 1) %>%
+  select(randomfamid, twin, all_of(twin_vars), all_of(rq1y_twin1)) %>%
+  pivot_wider(
+    id_cols     = randomfamid,
+    names_from  = twin,
+    values_from = c(all_of(twin_vars), all_of(rq1y_twin1))
+  )
+
+df_rq1_fam = df %>%
+  filter(acontact == 1) %>%
+  arrange(randomfamid, twin) %>%
+  filter(!duplicated(randomfamid)) %>%
+  select(randomfamid, cohort, all_of(family_vars))
+
+df_rq1 = left_join(df_rq1_twin, df_rq1_fam, by = "randomfamid") %>%
+  data.frame()
+
+rm(df_rq1_twin, df_rq1_fam)
 
 options(width = 900)
 
@@ -68,22 +92,15 @@ data.frame(
 daddy_issues = df_rq1 %>%
   select(adadagetw, afasoc2, afahqual)
 
+predictor_matrix = mice(df_rq1, m = 1, maxit = 0)$predictorMatrix
+predictor_matrix[, "randomfamid"] = 0
+
 df_rq1_imputed = df_rq1 %>%
-  # select(-adadagetw, -afasoc2, -afahqual) %>% # removing these eliminates imputation warnings
-  mice(method = "pmm", m = 1, maxit = 75, seed = 1)
+  mice(method = "pmm", predictorMatrix = predictor_matrix, m = 1, maxit = 75, seed = 1)
 
 df_rq1_imputed$loggedEvents
 
 df_rq1_imputed = complete(df_rq1_imputed)
-
-vars_to_na = c("btwdata","ctwdata", "gcdata","icdata","jcdata","pcwebdata")
-
-df_rq1_imputed = df_rq1_imputed %>%
-  mutate(
-      across(starts_with(vars_to_na), ~ ifelse(cohort %in% c("Cohort 3: twins born Sep-95 to Aug-96","Cohort 4: twins born Sep-96 to Dec-96"), NA, .))
-    )
-
-# df_rq1_imputed$gcdata1 %>% table(., useNA = "always")
 
 ```
 
@@ -117,7 +134,7 @@ get_study_wave = function(var_name) {
   return(wave_map[prefix])
 }
 
-rq1_imputation_vars = colnames(df_rq1)
+rq1_imputation_vars = c("cohort", rq1x, rq1y_twin1)
 impute_vars_labels = var_to_label(rq1_imputation_vars) %>%
   sapply(., function(x) ifelse(is.null(x[1]), "", x[1]))
 
@@ -181,31 +198,40 @@ gt(v_impute) %>%
 
 ### Create Long Imputed dataset for twin-level analyses
 
-For imputation, because predictor variables are only measured at the family level, imputation is performed in the wide format with one row per family. 
+Imputation is performed in the wide format (one row per family), with twin-specific variables (sex, twin medical risk, participation) entered separately for each twin.
 
-For modelling twin-level outcomes with glm(), we need to convert outcomes to a long format with one row per twin. 
+For modelling twin-level outcomes with glm(), the data are converted to a long format with one row per twin. Only twins remaining after the exclusion criteria are kept (including the remaining twin in families where one twin was excluded). Participation outcomes are never imputed: the genotyping outcome is missing by design for twins not of White ethnic origin, so these twins are excluded from that model.
 
 ```{r long-dataset}
 
-df_rq1_imputed$famid = 1:nrow(df_rq1_imputed)
+df_rq1_long = lapply(1:2, function(t) {
+  df_rq1_imputed %>%
+    select(randomfamid, cohort, all_of(family_vars), ends_with(paste0("_", t))) %>%
+    rename_with(~ str_remove(.x, paste0("_", t, "$"))) %>%
+    mutate(twin = t)
+}) %>%
+  bind_rows() %>%
+  semi_join(df %>% filter(acontact == 1), by = c("randomfamid", "twin")) %>%
+  select(-all_of(rq1y_twin1)) %>%
+  left_join(df %>% select(randomfamid, twin, all_of(rq1y_twin1)), by = c("randomfamid", "twin")) %>%
+  mutate(famid = as.numeric(factor(randomfamid))) %>%
+  arrange(famid, twin) %>%
+  data.frame()                                                                  # glm_model_comparison_robust() needs rownames 1..n
 
-df1 = df_rq1_imputed[c("famid", rq1x, rq1y_twin1)]
-df2 = df_rq1_imputed[c("famid", rq1x, rq1y_twin2)]
+test_that("Long data has one row per eligible twin, with their own sex and medical risk", {
+  df_check = df %>%
+    filter(acontact == 1) %>%
+    select(randomfamid, twin, sex1, atwmed1, all_of(rq1y_twin1)) %>%
+    inner_join(df_rq1_long, by = c("randomfamid", "twin"), suffix = c("", "_long"))
+  expect_equal(nrow(df_rq1_long), nrow(filter(df, acontact == 1)))
+  expect_equal(as.numeric(df_check$sex1_long), as.numeric(df_check$sex1))
+  expect_true(all(df_check$atwmed1_long == df_check$atwmed1, na.rm = TRUE))
+  expect_false(anyNA(df_rq1_long[rq1x]))
+})
 
-  # Rename twin2 columns to match twin1 column names
-colnames(df2) = colnames(df1)
-
-df_rq1_long = rbind(df1, df2) %>%
-  arrange(famid)
-
-rm(df1, df2)
-
-# Set outcome to missing for participants ineligible at specific time points
-
-df_rq1_long$btwdata1 %>% table(., useNA = "always")
+cat("Twins:", nrow(df_rq1_long), "| Families:", n_distinct(df_rq1_long$famid), "\n")
 
 df_rq1_long %>% sapply(., function(x) length(which(is.na(x))))
-
 
 ```
 
@@ -1051,8 +1077,8 @@ df_rq1x %>%
 
 save_plot("1_rq1_misssing_data_pattern", width = 12, height = 30)
 
-df_rq1_imputed %>%
-  select(rq1x) %>%
+df_rq1_long %>%
+  select(all_of(rq1x)) %>%
   data.frame() %>%
   `colnames<-`((rq1x_labels)) %>%
   as_tibble() %>%

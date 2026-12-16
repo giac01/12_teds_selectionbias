@@ -3065,11 +3065,12 @@ vertical-align: -.125em;
   <li><a href="#rq2" id="toc-rq2" class="nav-link" data-scroll-target="#rq2">RQ2</a>
   <ul class="collapse">
   <li><a href="#major-changes-2" id="toc-major-changes-2" class="nav-link" data-scroll-target="#major-changes-2">Major Changes</a></li>
+  <li><a href="#minor-changes-1" id="toc-minor-changes-1" class="nav-link" data-scroll-target="#minor-changes-1">Minor Changes</a></li>
   </ul></li>
   <li><a href="#rq3" id="toc-rq3" class="nav-link" data-scroll-target="#rq3">RQ3</a>
   <ul class="collapse">
   <li><a href="#major-changes-3" id="toc-major-changes-3" class="nav-link" data-scroll-target="#major-changes-3">Major Changes</a></li>
-  <li><a href="#minor-changes-1" id="toc-minor-changes-1" class="nav-link" data-scroll-target="#minor-changes-1">Minor Changes</a></li>
+  <li><a href="#minor-changes-2" id="toc-minor-changes-2" class="nav-link" data-scroll-target="#minor-changes-2">Minor Changes</a></li>
   </ul></li>
   </ul>
 </nav>
@@ -3095,17 +3096,21 @@ vertical-align: -.125em;
 </header>
 
 
-<p>← <a href="0_OnlineSupplement.html">Back to Online Supplement</a></p>
+<p>← <a href="0_supplement.html">Back to Online Supplement</a></p>
 <p>Here, we describe all changes from the <a href="https://osf.io/v8sgf/files/tp8h3">pre-registration</a> to the manuscript. Note that the pre-registration is available as a PDF in the “files” section of the OSF registration.</p>
-<p>It is worth noting some changes to the numbering of research questions from the pre-registration to the manuscript. Pre-registration research question 3 has been moved to the descriptive statistics section. Pre-registration questions 4 and 5 have been merged into manuscript research question 3.</p>
+<p>It is worth noting some changes to the numbering of research questions from the pre-registration to the manuscript. Pre-registration research question 3 (ACE models of participation) has been moved to the descriptive statistics section; these models were fitted at all time points and separately by sex, and we added tetrachoric correlations between co-twins’ participation. Pre-registration questions 4 and 5 have been merged into manuscript research question 3.</p>
 <section id="all-research-questions" class="level2">
 <h2 class="anchored" data-anchor-id="all-research-questions">All Research Questions</h2>
 <section id="major-changes" class="level3">
 <h3 class="anchored" data-anchor-id="major-changes">Major Changes</h3>
 <ul>
-<li>Participation time points 2, 7, and 14 were dropped from all analyses because not all participants were eligible to participate at these time points.</li>
-<li>To shorten the manuscript and reduce the number of analyses, for research questions 4–5 we focused only on the four adolescence measures and did not analyse the toddlerhood measures.</li>
+<li>Participation time points 2, 7, 8 and 14 were dropped from all analyses because not all participants were eligible to participate at these time points, and Year 18 was added. These nine time points (listed in Figure 2a) were also used for attritioning in research question 2, replacing the pre-registered Years 4.5, 12, 14, 16, 21 and 26.</li>
 <li>The pre-registration did not specify exclusion criteria; we therefore applied the standard TEDS exclusion criteria provided in the online documentation.</li>
+<li>In research questions 2 and 3, all statistics were estimated in complete twin pairs, so families in which only one twin remained after exclusions were dropped. For the adolescent outcomes and PGS, we also excluded families with more than 7 of the 21 baseline predictors missing, and in research question 3 we excluded families with no data on any of the four adolescent outcomes.</li>
+<li>For the adolescent outcomes (pre-registration research question 5), we dropped anxiety symptoms (GAD-D) as an outcome variable.</li>
+<li>Adolescent outcomes were narrowed to single time points. Where the pre-registration specified each phenotype across multiple ages (e.g., depression at ages 12, 16, 21, and 26), the manuscript analyses each outcome at a single age (Cognitive Y12, GCSE Y16, Depression Y12, Externalising Y12).</li>
+<li>Polygenic scores (PGS) were not pre-registered; they were added at the request of a reviewer. We added 12 PGS as outcomes in research question 2, with genotyping as an additional attrition time point, and included them as candidate auxiliary variables in the imputation models (research question 3). We also added an analysis testing whether weighting or imputation corrected the attenuated correlation between Year 12 cognitive ability and the educational attainment PGS.</li>
+<li>The pre-registration did not specify how statistical tests or multiple comparisons would be handled. We used clustered bootstrap resampling of families (10 000 resamples) with percentile confidence intervals and P values for all comparisons in research questions 2 and 3, and applied Bonferroni-Holm corrections within each time point and type of statistic.</li>
 </ul>
 </section>
 </section>
@@ -3117,12 +3122,17 @@ vertical-align: -.125em;
 <li>Instead of fitting multivariate logistic regression models, we used univariate (single outcome) logistic regression with cluster-robust standard errors and Wald tests.</li>
 <li>McFadden’s R^2 was added as a measure of prediction accuracy.</li>
 <li>Participation in web tests and questionnaires at the same time point was modelled separately.</li>
+<li>The pre-registration defined participation as the return of either parent- or twin-reported data at a given time point. We instead defined participation at the twin level, based on whether specific data were present for each twin (indicators listed in the supplement). Parent participation was not modelled separately.</li>
+<li>The pre-registration planned to decide, for time points up to Year 18, whether to model co-twins’ participation separately or combined. All models used twin-level outcomes, with cluster-robust (CR2) standard errors to account for twin pairs.</li>
 </ul>
 </section>
 <section id="minor-changes" class="level3">
 <h3 class="anchored" data-anchor-id="minor-changes">Minor Changes</h3>
 <ul>
-<li>We dropped the following variables from the analyses: twin genetic problems (agenpro1/2), mother/father social class (amoclass/afaclass), mother/father has a job (amojob/afajob), mother/father needs special qualification for job (amospq/afaspq).</li>
+<li>We dropped the following variables: twin genetic problems (agenpro1/2), mother/father social class (amoclas/afaclas), mother/father needs special qualification for job (amospq/afaspq), mother/father work status (amowork/afawork), Acorn category, and population density (cens01pop98density).</li>
+<li>Some variables were recoded: job status (amojob/afajob) was merged into SOC as additional categories (“no job”, “caring for children at home”); household structure (aadults) became a binary single-parent indicator; the pollution variables were combined using their first principal component rather than averaged z-scores; and only twin 1’s medical risk score (atwmed1) was used.</li>
+<li>Twin sex was added as a predictor (not listed in the pre-registered RQ1X block).</li>
+<li>Missing values in the baseline predictors were singly imputed using predictive mean matching (75 iterations), which was not pre-specified.</li>
 </ul>
 </section>
 </section>
@@ -3132,10 +3142,15 @@ vertical-align: -.125em;
 <h3 class="anchored" data-anchor-id="major-changes-2">Major Changes</h3>
 <ul>
 <li>We added baseline maternal education as an outcome variable.</li>
-<li>We dropped anxiety symptoms (GAD-D) as an outcome variable.</li>
-<li>As with RQ1, we omitted Hellinger’s distance and SRMR from the models, and compared variances and correlations instead of covariances.</li>
-<li>Outcomes were narrowed to single time points. Where the pre-registration specified each phenotype across multiple ages (e.g., depression at ages 12, 16, 21, and 26), the manuscript analyses each outcome at a single age (Cognitive Y12, GCSE Y16, Depression Y12, Externalising Y12).</li>
+<li>We did not calculate Hellinger distance or the SRMR (pre-registered for research questions 2, 4 and 5). Instead of comparing covariance matrices, we compared means, variances and correlations.</li>
 <li>Twin models were fitted separately by sex.</li>
+<li>We added comparisons of variances (percentage change) and of MZ and DZ twin correlations, which were not pre-registered.</li>
+</ul>
+</section>
+<section id="minor-changes-1" class="level3">
+<h3 class="anchored" data-anchor-id="minor-changes-1">Minor Changes</h3>
+<ul>
+<li>We dropped three pre-registered Year 2 outcomes that are composites of other included measures: general cognitive ability (brawg), overall PARCA score (bparca) and SDQ total behaviour problems (bsdqcbeht).</li>
 </ul>
 </section>
 </section>
@@ -3144,16 +3159,19 @@ vertical-align: -.125em;
 <section id="major-changes-3" class="level3">
 <h3 class="anchored" data-anchor-id="major-changes-3">Major Changes</h3>
 <ul>
+<li>Pre-registration research question 5 planned to compare complete-case estimates with weighted and imputed estimates using the observed missingness in later waves. Because this comparison has no benchmark for the true values, we instead applied the artificial attritioning design from pre-registration research question 4 to the adolescent outcomes: we removed participants who did not take part at Year 21, Year 26 (questionnaire) or Year 26 (web tests), and evaluated how well weighting and imputation recovered the original-sample estimates. The toddlerhood outcomes were not analysed in this research question.</li>
 <li>Instead of generating time-point-specific weights, we created individualised weights for each variable and pair of variables, as several variables showed uneven missingness even within the same time point.</li>
 <li>IP-weight truncation at the 1st and 99th percentiles was added (not pre-specified).</li>
-<li>We increased the number of imputations from 100 to 250.</li>
+<li>The pre-registration specified using all measured variables listed in the pre-registration as auxiliary variables. Because an imputation model including nearly all candidate auxiliary variables did not converge, we selected auxiliary variables using the quickpred function in MICE. Results from the inclusive (non-converged) model are reported in the supplement.</li>
 </ul>
 </section>
-<section id="minor-changes-1" class="level3">
-<h3 class="anchored" data-anchor-id="minor-changes-1">Minor Changes</h3>
+<section id="minor-changes-2" class="level3">
+<h3 class="anchored" data-anchor-id="minor-changes-2">Minor Changes</h3>
 <ul>
-<li>Instead of using IP weights fitted to model participation at a given timepoint, we used IP weights fitted to model missingness in each variable or pair of variables.</li>
-<li>We increased the number of imputed datasets to 250 and iterations to 75.</li>
+<li>We increased the number of imputed datasets from 100 to 250, and used 75 iterations (not pre-specified).</li>
+<li>Externalising symptoms were calculated as the sum of the SDQ conduct and hyperactivity subscales, following the standard SDQ scoring (Goodman et al., 2010). The pre-registration incorrectly stated that conduct and peer problems would be summed.</li>
+<li>Educational outcomes were narrowed to GCSE core-subject grades (Year 16).</li>
+<li>We summarised performance using the mean absolute bias across parameters of the same type and the percentage reduction in bias relative to unadjusted estimates, which were not pre-registered.</li>
 </ul>
 </section>
 </section>
