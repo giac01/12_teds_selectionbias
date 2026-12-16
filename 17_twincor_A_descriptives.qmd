@@ -1,0 +1,504 @@
+---
+title: "S17A Twin correlations: original vs attritioned (descriptives)"
+format:
+  html:
+    embed-resources: true
+    fig-width: 8
+    fig-height: 8
+    code-link: true
+    code-fold: true
+    code-tools: true
+    df-print: paged
+    toc: true
+    grid:
+      body-width: 1100px
+    include-after-body:
+      text: |
+        <script>
+        document.querySelectorAll('a[href]').forEach(function(a){
+          var href = a.getAttribute('href') || '';
+          if (!href.startsWith('#') && !a.getAttribute('target')) {
+            a.setAttribute('target', '_blank');
+          }
+        });
+        </script>
+editor: source
+editor_options:
+  chunk_output_type: console
+---
+
+<!-- Run using docker container: bignardig/tidyverse451:v8 -->
+
+## Description
+
+Response to Reviewer 1 (R1-S2): twin correlations are the basic descriptive statistics of a twin study, so here we report MZ and DZ same-sex twin correlations in the original sample and in each attritioned sub-sample.
+
+This is a non-preregistered, descriptive analysis (no bootstrapping and no significance tests). We use:
+
+-   **Toddlerhood (Y2) variables**: the nine twin-level RQ2 measures (maternal education is excluded because it is a family-level variable), attritioned on **all** participation time points (Y4 to Y26, plus genotyping).
+-   **Adolescent variables**: the four RQ3 measures (Y12 MFQ, Y12 SDQ externalising, Y12 cognitive ability, Y16 GCSE), attritioned on the time points **after** they were collected (Y18, Y21, Y26 questionnaire, Y26 web tests, genotyped).
+
+Attritioning is done at the twin level, as in the main analyses: a twin's score is set to missing if that twin did not take part at the given time point. A pair therefore contributes to an attritioned twin correlation only if **both** twins took part. For the genotyped sub-sample, twins with genotyping status set to missing (non-White or missing ethnicity; `0_load_data.R`) are removed, but they remain in the original sample.
+
+Correlations are Pearson correlations computed on complete pairs. Opposite-sex DZ pairs are excluded. Results are shown with males and females combined (MZ vs DZ same-sex) and then split by sex (MZM, DZM, MZF, DZF). The 95% CIs are based on the Fisher *z*-transformation and are for each correlation on its own. Because the attritioned sample is a subset of the original, the two CIs should not be read as a test of the difference.
+
+## Load Data
+
+```{r}
+#| label: load-data
+#| output: false
+
+source("0_load_data.R")
+
+## Toddlerhood (Y2) sample: same exclusions as RQ2 ----------------------------
+
+df_y2 = df %>%
+  filter(!(randomfamid %in% exclude_fams_onesib))
+
+y2_vars        = setdiff(rq2y, "amohqualn1")                 # drop maternal education (family-level)
+y2_labels      = rq2y_labels_short[rq2y != "amohqualn1"]
+y2_timepoints  = seq_along(rq1y_twin1)                       # all participation time points
+
+## Adolescent sample: same exclusions as RQ3 (6_rq6_1_run_bootstrap_attritioning.R)
+
+df_ad = df %>%
+  filter(!(randomfamid %in% exclude_fams_rq1x)) %>%
+  filter(!(randomfamid %in% exclude_fams_onesib)) %>%
+  filter(!(randomfamid %in% exclude_fams_rq6y))
+
+ad_vars        = rq6y
+ad_labels      = rq6y_labels
+ad_timepoints  = which(rq1y_twin1 %in% c("rcqdata1", "u1cdata1", "zmhdata1", "zcdata1", "hasgeno1"))
+
+```
+
+```{r}
+#| label: check-timepoints
+
+data.frame(
+  variable = rq1y_twin1,
+  label    = rq1y_twin_labels_clean,
+  y2       = seq_along(rq1y_twin1) %in% y2_timepoints,
+  adolescent = seq_along(rq1y_twin1) %in% ad_timepoints
+)
+
+```
+
+## Functions
+
+```{r}
+#| label: functions
+
+#' Attrition a long (one row per twin) dataset at the twin level
+#'
+#' Scores on `vars` are set to NA for twins who did not take part at the
+#' participation time point `participation_var` (coded 0 = not present).
+#' If `participation_var` is NULL the data are returned unchanged (original sample).
+attrition_data = function(data, vars, participation_var = NULL) {
+
+  if (is.null(participation_var)) return(data)
+
+  # Only twins coded 1 are kept. NA (hasgeno1 for non-White / missing ethnicity twins)
+  # counts as not present, so they are removed from the "Genotyped" sub-sample only.
+  not_present = !(as.numeric(data[[participation_var]]) %in% 1)
+
+  data[which(not_present), vars] = NA
+
+  return(data)
+}
+
+#' Pearson twin correlations for each variable within each group
+#'
+#' The data are double-entered, but we rebuild pairs from each twin's OWN score
+#' (the "1" variables) so that twin-level attritioning of either twin is respected.
+#' Pairs with a missing score for either twin are dropped (complete pairs).
+#'
+#' @param data  long data with randomfamid, twin, grouping variable and `vars`
+#' @param vars  variable names (twin's own score, suffix "1")
+#' @param group grouping column ("zyg_group" or "sexzyg")
+twin_correlations = function(data, vars, group) {
+
+  data_wide = data %>%
+    select(randomfamid, twin, all_of(group), all_of(vars)) %>%
+    mutate(twin = paste0("t", twin)) %>%
+    tidyr::pivot_wider(
+      id_cols     = c(randomfamid, all_of(group)),
+      names_from  = twin,
+      values_from = all_of(vars),
+      names_sep   = "__"
+    )
+
+  groups = levels(droplevels(as.factor(data_wide[[group]])))
+
+  out = expand.grid(variable = vars, group = groups, stringsAsFactors = FALSE)
+
+  res = lapply(seq_len(nrow(out)), function(k) {
+
+    d  = data_wide[data_wide[[group]] == out$group[k], ]
+    x1 = as.numeric(d[[paste0(out$variable[k], "__t1")]])
+    x2 = as.numeric(d[[paste0(out$variable[k], "__t2")]])
+
+    complete = !is.na(x1) & !is.na(x2)
+    n        = sum(complete)
+
+    if (n < 4) return(data.frame(r = NA_real_, lower = NA_real_, upper = NA_real_, n_pairs = n))
+
+    ct = cor.test(x1[complete], x2[complete], method = "pearson")
+
+    data.frame(r = unname(ct$estimate), lower = ct$conf.int[1], upper = ct$conf.int[2], n_pairs = n)
+  })
+
+  cbind(out, do.call(rbind, res))
+}
+
+#' Twin correlations in the original sample and every attritioned sub-sample
+run_twin_correlations = function(data, vars, var_labels, timepoints, group) {
+
+  original = twin_correlations(data, vars, group) %>%
+    mutate(sample = "Original")
+
+  attritioned = lapply(timepoints, function(i) {
+    twin_correlations(attrition_data(data, vars, rq1y_twin1[i]), vars, group) %>%
+      mutate(sample = rq1y_twin_labels_clean[i])
+  })
+
+  res = bind_rows(original, attritioned)
+
+  ## Add original values alongside each attritioned estimate
+  res = res %>%
+    left_join(
+      original %>% select(variable, group, r_original = r, n_original = n_pairs),
+      by = c("variable", "group")
+    ) %>%
+    mutate(
+      r_diff         = r - r_original,
+      pct_pairs_kept = 100 * n_pairs / n_original,
+      label          = factor(var_labels[match(variable, vars)], levels = var_labels),
+      sample         = factor(sample, levels = c("Original", rq1y_twin_labels_clean[timepoints]))
+    )
+
+  return(res)
+}
+
+#' Wide display table: rows = variable x group, columns = sample.
+#' Original column shows r [95% CI] (n pairs); attritioned columns show r (difference), n pairs.
+display_table = function(res) {
+
+  res %>%
+    mutate(
+      cell = ifelse(
+        sample == "Original",
+        sprintf("%.2f [%.2f, %.2f]<br>n = %d", r, lower, upper, n_pairs),
+        sprintf("%.2f (%+.2f)<br>n = %d", r, r_diff, n_pairs)
+      )
+    ) %>%
+    arrange(label, group, sample) %>%
+    select(Variable = label, Group = group, sample, cell) %>%
+    tidyr::pivot_wider(names_from = sample, values_from = cell) %>%
+    knitr::kable(format = "html", escape = FALSE, align = "l") %>%
+    kableExtra::kable_styling(bootstrap_options = c("striped", "condensed"), font_size = 12) %>%
+    kableExtra::collapse_rows(columns = 1, valign = "top")
+}
+
+#' Full long table with CIs, for reference
+full_table = function(res) {
+  res %>%
+    arrange(label, group, sample) %>%
+    transmute(
+      Variable        = label,
+      Group           = group,
+      Sample          = sample,
+      r               = round(r, 3),
+      `95% CI`        = sprintf("[%.3f, %.3f]", lower, upper),
+      `n pairs`       = n_pairs,
+      `r - r(orig)`   = round(r_diff, 3),
+      `% pairs kept`  = round(pct_pairs_kept, 1)
+    )
+}
+
+```
+
+```{r}
+#| label: grouping-variables
+
+## Combined-sex grouping: MZ vs DZ same-sex (opposite-sex pairs excluded)
+add_groups = function(data) {
+  data %>%
+    filter(x3zygos %in% c("MZ", "DZ same sex")) %>%
+    mutate(
+      zyg_group = factor(as.character(x3zygos), levels = c("MZ", "DZ same sex")),
+      sexzyg    = factor(as.character(sexzyg), levels = c("MZ male", "DZ male", "MZ female", "DZ female"))
+    )
+}
+
+df_y2 = add_groups(df_y2)
+df_ad = add_groups(df_ad)
+
+## Sanity checks: each family should have exactly two rows (twin 1 and twin 2)
+stopifnot(all(table(df_y2$randomfamid) == 2), all(table(df_ad$randomfamid) == 2))
+stopifnot(setequal(unique(df_y2$twin), c(1, 2)))
+
+## Number of families per group
+bind_rows(
+  df_y2 %>% distinct(randomfamid, sexzyg) %>% count(sexzyg, name = "n_families") %>% mutate(sample = "Y2 sample"),
+  df_ad %>% distinct(randomfamid, sexzyg) %>% count(sexzyg, name = "n_families") %>% mutate(sample = "Adolescent sample")
+)
+
+```
+
+## Run Analyses
+
+```{r}
+#| label: run-analyses
+
+results = list(
+  y2_combined = run_twin_correlations(df_y2, y2_vars, y2_labels, y2_timepoints, "zyg_group"),
+  y2_by_sex   = run_twin_correlations(df_y2, y2_vars, y2_labels, y2_timepoints, "sexzyg"),
+  ad_combined = run_twin_correlations(df_ad, ad_vars, ad_labels, ad_timepoints, "zyg_group"),
+  ad_by_sex   = run_twin_correlations(df_ad, ad_vars, ad_labels, ad_timepoints, "sexzyg")
+)
+
+results_all = bind_rows(
+  results$y2_combined %>% mutate(variable_set = "Y2",         grouping = "Combined sex"),
+  results$y2_by_sex   %>% mutate(variable_set = "Y2",         grouping = "By sex"),
+  results$ad_combined %>% mutate(variable_set = "Adolescent", grouping = "Combined sex"),
+  results$ad_by_sex   %>% mutate(variable_set = "Adolescent", grouping = "By sex")
+)
+
+write.csv(results_all, file.path("results", "17_twin_correlations_attrition.csv"), row.names = FALSE)
+
+```
+
+## Results
+
+In the attritioned columns, each cell shows the twin correlation, then (in brackets) its difference from the original-sample correlation, then the number of complete pairs. The original column shows *r* \[95% CI\] and the number of complete pairs.
+
+### Adolescent variables
+
+#### Males and females combined
+
+```{r}
+#| label: tbl-ad-combined
+display_table(results$ad_combined)
+```
+
+#### Split by sex
+
+```{r}
+#| label: tbl-ad-by-sex
+display_table(results$ad_by_sex)
+```
+
+### Toddlerhood (Y2) variables
+
+#### Males and females combined
+
+```{r}
+#| label: tbl-y2-combined
+display_table(results$y2_combined)
+```
+
+#### Split by sex
+
+```{r}
+#| label: tbl-y2-by-sex
+display_table(results$y2_by_sex)
+```
+
+### Plots
+
+Bias = attritioned twin correlation minus original-sample twin correlation. Lines connect the variables within each attrition time point. Lines are only a visual aid for following one time point across variables; the x-axis is not continuous. The genotyped sample is shown as a grey dashed line because it is not a wave of data collection.
+
+```{r}
+#| label: plot-functions
+
+## Fixed colour per time point (same colour in every panel/figure).
+## Waves: ordered viridis ramp, with the light yellow end cut off so that it stays visible on white.
+## Genotyped: neutral grey, dashed.
+wave_labels = rq1y_twin_labels_clean[rq1y_twin1 != "hasgeno1"]
+tp_colours  = c(
+  setNames(viridisLite::viridis(length(wave_labels), begin = 0, end = 0.78, direction = -1), wave_labels),
+  "Genotyped" = "grey45"
+)
+tp_shapes   = setNames(c(16, 17, 15, 18, 16, 17, 15, 18, 4), names(tp_colours))
+tp_lines    = setNames(c(rep("solid", length(wave_labels)), "22"), names(tp_colours))
+
+## The original (pre-attrition) sample, used only in the sample-size plot
+tp_colours = c("Original" = "black", tp_colours)
+tp_shapes  = c("Original" = 21,      tp_shapes)
+tp_lines   = c("Original" = "solid", tp_lines)
+
+#' Generic plot: variables on x, one line per attrition time point, facets = group x variable set
+#'
+#' @param y                column of the results to plot ("r_diff" or "n_pairs")
+#' @param include_original whether to show the original sample as its own line
+plot_twin_cor = function(res_list, group_levels, y = "r_diff", include_original = FALSE,
+                         ylab = NULL, ylabels = waiver(), hline = 0, title = NULL) {
+
+  plot_df = bind_rows(res_list, .id = "variable_set") %>%
+    filter(include_original | sample != "Original") %>%
+    mutate(
+      variable_set = factor(variable_set, levels = names(res_list)),
+      group        = factor(group, levels = group_levels),
+      sample       = factor(as.character(sample), levels = names(tp_colours)),
+      label        = stringr::str_wrap(as.character(label), 12)
+    )
+
+  ## keep variable order as in the variable lists (within each variable set)
+  plot_df$label = factor(plot_df$label, levels = unique(plot_df$label[order(plot_df$variable_set, as.integer(factor(plot_df$variable, levels = c(ad_vars, y2_vars))))]))
+
+  ggplot(plot_df, aes(x = label, y = .data[[y]], colour = sample, shape = sample, linetype = sample, group = sample)) +
+    geom_hline(yintercept = hline, colour = "grey30", linewidth = 0.4) +
+    geom_line(linewidth = 0.5, alpha = 0.8) +
+    geom_point(size = 2.2, fill = "white", stroke = 0.9) +
+    facet_grid(group ~ variable_set, scales = "free_x", space = "free_x") +
+    scale_colour_manual(values = tp_colours, drop = TRUE, name = "Attrition time point") +
+    scale_shape_manual(values = tp_shapes, drop = TRUE, name = "Attrition time point") +
+    scale_linetype_manual(values = tp_lines, drop = TRUE, name = "Attrition time point") +
+    scale_y_continuous(labels = ylabels) +
+    labs(
+      x     = NULL,
+      y     = ylab,
+      title = title
+    ) +
+    theme_minimal(base_size = 11) +
+    theme(
+      panel.grid.major.x = element_blank(),
+      panel.grid.minor   = element_blank(),
+      panel.border       = element_rect(fill = NA, colour = "grey85"),
+      strip.text         = element_text(face = "bold"),
+      legend.position    = "bottom",
+      legend.title.position = "top",
+      legend.title       = element_text(hjust = 0.5),
+      plot.title.position = "plot"
+    ) +
+    guides(colour = guide_legend(nrow = 2), shape = guide_legend(nrow = 2), linetype = guide_legend(nrow = 2))
+}
+
+## Bias plot: attritioned r minus original r
+plot_bias = function(res_list, group_levels) {
+  plot_twin_cor(
+    res_list, group_levels,
+    y       = "r_diff",
+    ylab    = "Bias in twin correlation\n(attritioned r − original r)",
+    ylabels = function(x) ifelse(abs(x) < 1e-9, "0.00", sprintf("%+.2f", x))
+  )
+}
+
+## Sample-size plot: number of complete twin pairs behind each correlation
+plot_n = function(res_list, group_levels) {
+  plot_twin_cor(
+    res_list, group_levels,
+    y                = "n_pairs",
+    include_original = TRUE,
+    ylab             = "Number of complete twin pairs",
+    ylabels          = scales::label_comma(),
+    title            = NULL
+  ) +
+    expand_limits(y = 0)
+}
+
+```
+
+#### Males and females combined
+
+```{r}
+#| label: fig-bias-combined
+#| fig-width: 13
+#| fig-height: 7
+
+p_combined = plot_bias(
+  list("Adolescent (Y12/Y16)" = results$ad_combined, "Toddlerhood (Y2)" = results$y2_combined),
+  group_levels = c("MZ", "DZ same sex")
+)
+
+p_combined
+
+ggsave(file.path("plots", "pngs", "17_twin_cor_bias_combined.png"), p_combined, width = 13, height = 7, dpi = 300, bg = "white")
+
+```
+
+#### Split by sex
+
+```{r}
+#| label: fig-bias-by-sex
+#| fig-width: 13
+#| fig-height: 11
+
+p_by_sex = plot_bias(
+  list("Adolescent (Y12/Y16)" = results$ad_by_sex, "Toddlerhood (Y2)" = results$y2_by_sex),
+  group_levels = c("MZ male", "DZ male", "MZ female", "DZ female")
+)
+
+p_by_sex
+
+ggsave(file.path("plots", "pngs", "17_twin_cor_bias_by_sex.png"), p_by_sex, width = 13, height = 11, dpi = 300, bg = "white")
+
+```
+
+### Sample size before and after attritioning
+
+Number of complete twin pairs (pairwise: both twins have a score on that variable) behind each twin correlation. The original sample is the black line with open circles; the other lines are the attritioned sub-samples.
+
+#### Males and females combined
+
+```{r}
+#| label: fig-n-combined
+#| fig-width: 13
+#| fig-height: 7
+
+p_n_combined = plot_n(
+  list("Adolescent (Y12/Y16)" = results$ad_combined, "Toddlerhood (Y2)" = results$y2_combined),
+  group_levels = c("MZ", "DZ same sex")
+)
+
+p_n_combined
+
+ggsave(file.path("plots", "pngs", "17_twin_cor_n_pairs_combined.png"), p_n_combined, width = 13, height = 7, dpi = 300, bg = "white")
+
+```
+
+#### Split by sex
+
+```{r}
+#| label: fig-n-by-sex
+#| fig-width: 13
+#| fig-height: 11
+
+p_n_by_sex = plot_n(
+  list("Adolescent (Y12/Y16)" = results$ad_by_sex, "Toddlerhood (Y2)" = results$y2_by_sex),
+  group_levels = c("MZ male", "DZ male", "MZ female", "DZ female")
+)
+
+p_n_by_sex
+
+ggsave(file.path("plots", "pngs", "17_twin_cor_n_pairs_by_sex.png"), p_n_by_sex, width = 13, height = 11, dpi = 300, bg = "white")
+
+```
+
+### Full tables (with 95% CIs)
+
+::: {.callout-note collapse="true"}
+## Adolescent variables (combined and by sex)
+
+```{r}
+#| label: full-ad
+full_table(bind_rows(results$ad_combined, results$ad_by_sex))
+```
+:::
+
+::: {.callout-note collapse="true"}
+## Toddlerhood (Y2) variables (combined and by sex)
+
+```{r}
+#| label: full-y2
+full_table(bind_rows(results$y2_combined, results$y2_by_sex))
+```
+:::
+
+## Session Info
+
+```{r}
+#| label: session-info
+sessionInfo()
+```

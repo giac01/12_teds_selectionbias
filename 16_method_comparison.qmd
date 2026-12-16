@@ -1,0 +1,973 @@
+---
+title: "S16 RQ3: Comparison of attrition correction methods"
+format:
+  html:
+    embed-resources: true
+    fig-width: 8
+    fig-height: 8
+    code-link: true
+    code-fold: true
+    code-tools: true
+    df-print: paged
+    toc: true
+    grid:
+      body-width: 1000px
+    include-after-body:
+      text: |
+        <script>
+        document.querySelectorAll('a[href]').forEach(function(a){
+          var href = a.getAttribute('href') || '';
+          if (!href.startsWith('#') && !a.getAttribute('target')) {
+            a.setAttribute('target', '_blank');
+          }
+        });
+        </script>
+editor: source
+editor_options:
+  chunk_output_type: console
+---
+
+## Description
+
+How well do different methods correct attrition bias in RQ3 (RQ6 in the code)? We compare four sets of estimates from the same attritioned data: no correction, weighting, and multiple imputation with two different sets of auxiliary variables. For each method, bias is the difference between the estimate from the attritioned data and the estimate from the original full sample (see below), at each attrition time point.
+
+The two imputation methods differ only in their auxiliary variables. Everything else is identical: attritioning, imputation by sex-zygosity group, 250 imputations × 75 iterations, and 40 bootstrap resamples per imputed dataset (10,000 per time point). The weighted and unadjusted estimates have 10,000 bootstrap resamples per time point.
+
+| Method | Description | Results file |
+|---|---|---|
+| Unadjusted | attritioned data, no correction | `results/6_variable_comparisons.Rds` |
+| Weighted | RQ3 weighting analysis: attritioned data weighted by the inverse probability of participation (logistic regression on baseline variables; weights truncated at the 1st and 99th percentiles) | `results/7_weighted_comparisons.Rds` |
+| Imputation (Inclusive) | inclusive strategy: imputation with all 101 auxiliary variables + 12 PGS (twin and co-twin) | `results/8_rq6_boot_compare_results.Rds` |
+| Imputation (quickpred) | imputation with a data-driven selection of auxiliary variables (`mice::quickpred`), separately at each time point (see below) | `results/8_rq6_boot_compare_results_aux_quickpred.Rds` |
+
+**quickpred selection.** At each attrition time point, `mice::quickpred` is run on the attritioned data only (pooled over sex-zygosity groups; the original values of the attritioned cases, which are the benchmark, never inform the selection). The same predictor matrix is then used in all four sex-zygosity groups at that time point. quickpred works variable by variable: for each variable being imputed (one row of the predictor matrix), another variable is used as a predictor if its absolute correlation with that variable, or with that variable's missingness indicator, exceeds .2, and it is observed for at least 25% of the cases where that variable is missing.
+
+We use this in three steps:
+
+1. **Which auxiliary variables stay in the model.** An auxiliary variable is kept only if quickpred selects it as a predictor of at least one outcome: depression, externalising, cognitive ability or GCSE, for twin 1 or twin 2. Selection is based on the outcomes only. A variable that would help predict another auxiliary variable, but not any outcome, is dropped. Dropped variables are not imputed and are not used to impute anything.
+2. **Twin and co-twin versions are kept or dropped together.** If either twin's version of a variable (e.g. `gcg1` or `gcg2`) is selected for any outcome, both versions stay in the model. In the selection table below, each twin-specific variable has one row, marked ✓ if either version was selected. In MZ groups, the co-twin PGS are not used, because they are copies of the twin's own PGS.
+3. **Predictors for each variable.** Within the kept set, each variable still has its own predictors, taken from quickpred's row for that variable. Each outcome is imputed from the variables selected for it, plus the other outcomes (twin and co-twin), which are always used. Each kept auxiliary variable is imputed from the outcomes plus the kept variables selected for it. These rows are not forced to mirror each other between twins. For example, `gcg1` may predict twin 1's depression while `gcg2` does not predict twin 2's depression, if it falls just below the .2 threshold. About 80–90% of predictors are mirrored between the twin 1 and twin 2 rows.
+
+**Implementation details (from the `mice::quickpred` documentation and source).**
+
+- **Correlations:** both correlations (with the variable's values and with its missingness indicator) are Pearson correlations computed on all available pairs of cases. The larger in absolute value must be > `mincor` = .2; the default is .1.
+- **Proportion of usable cases:** among the cases where the target variable is missing, the proportion where the predictor is observed. A predictor is removed for that target if this is < `minpuc` = .25; the default is 0.
+- **Always-included and excluded variables:** the outcomes are passed as `include`, so they are set as predictors of every variable *after* the thresholds are applied, whatever their correlation or usable-case proportion. The ID and grouping variables (`sexzyg`, `twin`, `random`, `randomfamid`, `x3zygos`) are passed as `exclude` and are never predictors.
+- **Complete variables:** variables with no missing data get an empty row (they are not imputed), but they can still be predictors.
+- **Factors:** quickpred converts the data with `data.matrix()`, so factors enter the correlations as integer codes. This is harmless for binary factors (`asingle`, `atwclub`, `asmoke`) and for ordered ones (`cohort`, by birth date). For `alang` (other / English / English + other) and `amosoc2` (job class 1–9, with "caring for children at home" and "no job" at either end), the code order is partly arbitrary, so their selection is approximate. This affects only whether they are selected; in the imputation models themselves, mice treats them as factors as usual.
+
+All estimates are bias = (adjusted attritioned estimate) − (original full-sample estimate), so 0 is no bias. Imputation variants whose results file does not exist yet are skipped.
+
+The genotyped attrition time point is not shown, as attritioning on genotyping had no effect on the estimates. All four methods were still run at that time point.
+
+## Load Data
+
+```{r load-data}
+#| output: false
+
+source("0_load_data_with_pgs.R")                                                # 0_load_data.R + PGS (labels for the PGS auxiliary variables)
+
+range_participation_outcomes = 6:8                                             # the genotyped attrition time point (hasgeno, 9) is not shown: it had no effect on the estimates
+                                                                                # (res_weigh is indexed by position in 6:9; hasgeno is last, so positions 1-3 still match)
+
+rq1y_twin                         = rq1y_twin[range_participation_outcomes]
+rq1y_twin1                        = rq1y_twin1[range_participation_outcomes]
+rq1y_twin_labels_clean_extrashort = rq1y_twin_labels_clean_extrashort[range_participation_outcomes]
+
+variant_files = c(
+  "Inclusive"   = file.path("results", "8_rq6_boot_compare_results.Rds"),
+  "quickpred"   = file.path("results", "8_rq6_boot_compare_results_aux_quickpred.Rds")
+)
+
+available = file.exists(variant_files)
+if (any(!available)) message("Skipping (results not found): ", paste(names(variant_files)[!available], collapse = ", "))
+variant_files = variant_files[available]
+
+variant_levels  = c("Unadjusted", "Weighted", names(variant_files))
+variant_colours = c("Unadjusted" = "#000000", "Weighted" = "#D55E00", "Inclusive" = "#AA3377", "quickpred" = "#0072B2")   # Okabe-Ito colour-blind-safe palette (Inclusive: Tol purple, darker for text contrast)
+variant_shapes  = c("Unadjusted" = 16, "Weighted" = 17, "Inclusive" = 15, "quickpred" = 18)
+variant_plot_labels = c("Unadjusted" = "Unadjusted", "Weighted" = "Weighted", "Inclusive" = "Imputation (Inclusive)", "quickpred" = "Imputation (quickpred)")   # labels shown in plots
+
+res_unadj = readRDS(file.path("results", "6_variable_comparisons.Rds"))
+res_weigh = readRDS(file.path("results", "7_weighted_comparisons.Rds"))       # res_weigh[[time point index]][[bootstrap draw]]
+
+aux_selection_file = file.path("results", "8_1_aux_selection_aux_quickpred.Rds")
+aux_selection      = if (file.exists(aux_selection_file)) readRDS(aux_selection_file)[rq1y_twin] else NULL   # shown time points only
+
+# Variable labels (NULL-safe)
+label_of = function(v) sapply(v, function(x) {
+  l = if (x %in% colnames(df)) attr(df[[x]], "label") else NULL
+  if (is.null(l)) x else as.character(l)[1]
+})
+
+# Correlation pairs, in the order of compare_correlation() (lower triangle, column-major)
+cor_index = which(lower.tri(matrix(0, length(rq6y), length(rq6y))), arr.ind = TRUE)
+cor_pairs = paste0(rq6y_labels[cor_index[, "row"]], " × ", rq6y_labels[cor_index[, "col"]])
+```
+
+## Auxiliary variables selected by quickpred
+
+The `quickpred` function in MICE selected the auxiliary variables for each imputation model, keeping candidates that correlate at least .2 with the target variable or its missingness indicator and are observed in at least 25% of the cases where the target is missing. Selection was done once per attrition time point. The first table summarises how many of the 125 candidate variables were selected at each time point; the second lists which ones.
+
+```{r selection-summary}
+#| eval: !expr '!is.null(aux_selection)'
+
+tibble(
+  `Time point` = rq1y_twin_labels_clean_extrashort[match(names(aux_selection), rq1y_twin)],
+  `Auxiliary variables selected` = sapply(aux_selection, function(x) length(x$selected)),
+  `of` = sapply(aux_selection, function(x) length(x$selected) + length(x$dropped)),
+  `Predictors per outcome (twin 1: depression, externalising, cognition, GCSE)` = sapply(aux_selection, function(x) paste(x$n_predictors[rq6y], collapse = ", "))
+) %>%
+  gt() %>%
+  tab_footnote("Predictors per outcome include the other outcomes (twin and co-twin), which are always used.")
+```
+
+```{r selection-table}
+#| eval: !expr '!is.null(aux_selection)'
+
+# One row per auxiliary variable (twin 1 version; co-twin versions are selected together),
+# one column per attrition time point: is the variable in the quickpred imputation model?
+
+tp_labels = rq1y_twin_labels_clean_extrashort[match(names(aux_selection), rq1y_twin)]
+
+# TEDS variable prefixes give the age of data collection
+wave_of = function(v) case_when(
+  str_detect(v, "^pgs_")  ~ "Polygenic scores",
+  str_detect(v, "^cens")  ~ "First contact (postcode-linked)",
+  v == "cohort"           ~ "First contact",
+  str_detect(v, "^a")     ~ "First contact",
+  str_detect(v, "^b")     ~ "Age 2",
+  str_detect(v, "^c")     ~ "Age 3",
+  str_detect(v, "^d")     ~ "Age 4",
+  str_detect(v, "^g")     ~ "Age 7",
+  str_detect(v, "^h")     ~ "Age 8",
+  str_detect(v, "^i")     ~ "Age 9",
+  str_detect(v, "^j")     ~ "Age 10",
+  str_detect(v, "^l")     ~ "Age 12",
+  str_detect(v, "^n")     ~ "Age 14",
+  str_detect(v, "^p")     ~ "Age 16",
+  str_detect(v, "^r")     ~ "Age 18",
+  str_detect(v, "^u")     ~ "Age 21",
+  str_detect(v, "^z")     ~ "Age 26",
+  TRUE                    ~ "Other"
+)
+wave_levels = c("First contact", "First contact (postcode-linked)", paste("Age", c(2, 3, 4, 7, 8, 9, 10, 12, 14, 16, 18, 21, 26)), "Polygenic scores", "Other")
+
+all_aux = unique(unlist(lapply(aux_selection, function(x) c(x$selected, x$dropped))))
+twin_specific = all_aux[str_detect(all_aux, "1$") & sub("1$", "2", all_aux) %in% all_aux]   # has a co-twin version
+
+aux_table = imap_dfr(aux_selection, function(x, tp) {
+  tibble(variable = c(x$selected, x$dropped), selected = variable %in% x$selected,
+         timepoint = tp_labels[match(tp, names(aux_selection))])
+}) %>%
+  filter(!(variable %in% sub("1$", "2", twin_specific))) %>%                     # one row per twin-specific variable (co-twin selected together)
+  mutate(label = str_remove(label_of(variable), "(?i)\\s*\\(?twin 1\\)?$"),
+         level = if_else(variable %in% twin_specific, "Twin-level", "Family-level"),
+         mark  = if_else(selected, "✓", "–")) %>%
+  select(-selected) %>%
+  pivot_wider(names_from = timepoint, values_from = mark) %>%
+  mutate(n_selected = rowSums(across(all_of(tp_labels), ~ .x == "✓")),
+         wave       = factor(wave_of(variable), levels = wave_levels)) %>%
+  arrange(wave, desc(n_selected), variable) %>%
+  select(wave, variable, label, level, all_of(tp_labels), n_selected)
+
+aux_table %>%
+  gt(groupname_col = "wave", rowname_col = "variable") %>%
+  tab_header(
+    title    = "Auxiliary variables in the quickpred imputation models",
+    subtitle = md(paste0("✓ = in the imputation model at that attrition time point; – = dropped (see note).",
+                         nrow(aux_table), " variables (", sum(aux_table$level == "Twin-level"), " twin-specific)."))
+  ) %>%
+  cols_label(label = "Description", level = "Level", n_selected = md("Time points<br>selected")) %>%
+  tab_spanner("Attrition time point", columns = all_of(tp_labels)) %>%
+  cols_align("center", columns = c(all_of(tp_labels), n_selected)) %>%
+  cols_width(label ~ px(380)) %>%
+  tab_style(style = list(cell_fill(color = "#d9f0d3"), cell_text(color = "#1a7837", weight = "bold")),
+            locations = lapply(tp_labels, function(tp) cells_body(columns = all_of(tp), rows = aux_table[[tp]] == "✓"))) %>%
+  tab_style(style = cell_text(color = "grey60"),
+            locations = lapply(tp_labels, function(tp) cells_body(columns = all_of(tp), rows = aux_table[[tp]] == "–"))) %>%
+  tab_style(style = cell_text(weight = "bold"), locations = cells_row_groups()) %>%
+  tab_style(style = cell_text(font = "monospace", size = "small"), locations = cells_stub()) %>%
+  grand_summary_rows(columns = all_of(tp_labels), fns = list(`Selected` = ~ sum(.x == "✓")), fmt = ~ fmt_integer(.)) %>%
+  tab_footnote(md(paste0(
+    "✓ = the variable is in the imputation model at that attrition time point: it was selected by `mice::quickpred` as a predictor of ",
+    "at least one outcome (depression, externalising, cognitive ability or GCSE, for either twin). Kept variables are also imputed ",
+    "themselves if they have missing data. – = dropped at that time point: not imputed and not used to impute anything. ",
+    "A variable that would only help predict other auxiliary variables, and not any outcome, is dropped.<br>",
+    "Selection rule (applied at each time point to the attritioned data, pooled over sex-zygosity groups): ",
+    "|correlation| > .2 with the outcome or with its missingness indicator, and observed for ≥ 25% of the cases with that outcome missing.<br>",
+    "Twin-level variables have one row (twin 1 label). ✓ means either the twin 1 or the twin 2 version was selected; both versions are then kept. ",
+    "A ticked variable does not predict every outcome: each outcome uses only the predictors selected for it, and these can differ ",
+    "slightly between twin 1 and twin 2. In MZ groups, the co-twin PGS are not used. The four outcomes (twin and co-twin) are always used to impute each other."))) %>%
+  opt_row_striping(row_striping = FALSE) %>%
+  tab_options(table.font.size = "small", data_row.padding = px(2), row_group.padding = px(4))
+```
+
+## Auxiliary variable selection heatmap
+
+Same information as the table above, shown as a plot (kept in its own section so it is not copied into the online supplement).
+
+```{r selection-heatmap}
+#| eval: !expr '!is.null(aux_selection)'
+#| fig-height: 14
+
+selection_long = imap_dfr(aux_selection, function(x, tp) {
+  tibble(variable = c(x$selected, x$dropped), selected = variable %in% x$selected, timepoint = tp)
+}) %>%
+  filter(!str_detect(variable, "2$") | variable %in% c("amosoc2")) %>%                   # one row per twin-specific variable (co-twin versions are selected together)
+  mutate(
+    timepoint = factor(rq1y_twin_labels_clean_extrashort[match(timepoint, rq1y_twin)], levels = rq1y_twin_labels_clean_extrashort),
+    label     = str_trunc(paste0(variable, ": ", label_of(variable)), 70)
+  ) %>%
+  group_by(variable) %>%
+  mutate(n_selected = sum(selected)) %>%
+  ungroup() %>%
+  mutate(label = fct_reorder(label, n_selected))
+
+ggplot(selection_long, aes(x = timepoint, y = label, fill = selected)) +
+  geom_tile(colour = "white") +
+  scale_fill_manual(values = c("TRUE" = "#0072B2", "FALSE" = "grey90"), labels = c("TRUE" = "Selected", "FALSE" = "Dropped"), name = NULL) +
+  labs(x = "Attrition time point", y = NULL, title = "Auxiliary variables selected by quickpred",
+       subtitle = "Twin 1 versions shown; co-twin versions are selected together") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6), panel.grid = element_blank(), legend.position = "top")
+
+save_plot("16_quickpred_selected_variables", width = 8, height = 14)
+```
+
+## Extract bootstrap draws
+
+```{r extract-draws}
+
+# Imputed variants: res[[<timepoint><imputation>]]$<stat> is a list of 40 bootstrap vectors
+extract_imputed = function(res, variant) {
+  map_dfr(seq_along(rq1y_twin), function(tp) {
+    nm = names(res)[str_detect(names(res), paste0("^", rq1y_twin[tp], "\\d+$"))]
+    map_dfr(c(smd = "smd", var = "var", cor = "cor_resid"), function(stat) {
+      m = do.call(rbind, unlist(lapply(res[nm], `[[`, stat), recursive = FALSE))
+      colnames(m) = if (stat == "cor_resid") cor_pairs else rq6y_labels
+      as_tibble(m) %>%
+        mutate(draw = row_number()) %>%
+        pivot_longer(-draw, names_to = "variable")
+    }, .id = "stat") %>%
+      mutate(timepoint = rq1y_twin_labels_clean_extrashort[tp], n_imputations = length(nm))
+  }) %>%
+    mutate(variant = variant)
+}
+
+# ACE draws are kept (not only summarised) so that the RMSE plot can use them.
+# draw = "<imputation>_<bootstrap>": all outcomes and both sexes in a draw come from the same resample
+extract_imputed_ace_draws = function(res, variant) {
+  map_dfr(seq_along(rq1y_twin), function(tp) {
+    nm = names(res)[str_detect(names(res), paste0("^", rq1y_twin[tp], "\\d+$"))]
+    map_dfr(res[nm], function(imp) map_dfr(imp$ace, function(b) bind_rows(b), .id = "boot"), .id = "imp") %>%
+      filter(group == "diff", par %in% c("a", "c", "e")) %>%
+      transmute(par, name, sex, value, draw = paste(imp, boot, sep = "_"),
+                timepoint = rq1y_twin_labels_clean_extrashort[tp], variable = rq6y_labels[match(name, rq6y_prefix)])
+  }) %>%
+    mutate(variant = variant)
+}
+
+summarise_ace_draws = function(d) {
+  d %>%
+    group_by(variant, timepoint, par, name, variable, sex) %>%
+    reframe(.mean_qi_pd(value))
+}
+
+# Unadjusted: res_unadj[[<timepoint>1]]$bootstrap_iter$<stat> is a draws x variables matrix
+draws_unadj = map_dfr(seq_along(rq1y_twin1), function(tp) {
+  b = res_unadj[[rq1y_twin1[tp]]]$bootstrap_iter
+  map_dfr(c(smd = "smd", var = "var", cor = "cor_resid"), function(stat) {
+    m = as.matrix(b[[stat]])
+    colnames(m) = if (stat == "cor_resid") cor_pairs else rq6y_labels
+    as_tibble(m) %>% mutate(draw = row_number()) %>% pivot_longer(-draw, names_to = "variable")
+  }, .id = "stat") %>%
+    mutate(timepoint = rq1y_twin_labels_clean_extrashort[tp])
+}) %>%
+  mutate(variant = "Unadjusted")
+
+ace_unadj = map_dfr(seq_along(rq1y_twin1), function(tp) {
+  res_unadj[[rq1y_twin1[tp]]]$ace_diff_summary %>%
+    filter(par %in% c("a", "c", "e")) %>%
+    mutate(timepoint = rq1y_twin_labels_clean_extrashort[tp], variable = rq6y_labels[match(name, rq6y)])
+}) %>%
+  mutate(variant = "Unadjusted")
+
+# Weighted (7_rq6_1_weighting.R): res_weigh[[tp]][[draw]]$<stat> is one vector per draw, time points in
+# the order of rq1y_twin1 (as in 9_). cor_resid has 10 values (lower triangle INCLUDING the diagonal),
+# so keep only the 6 off-diagonal pairs.
+n_vars       = length(rq6y)
+cor_tri      = matrix(0, n_vars, n_vars)
+cor_tri[lower.tri(cor_tri, diag = TRUE)] = seq_len(n_vars * (n_vars + 1) / 2)
+off_diag_idx = cor_tri[lower.tri(cor_tri, diag = FALSE)]
+
+draws_weigh = map_dfr(seq_along(rq1y_twin1), function(tp) {
+  map_dfr(c(smd = "smd", var = "var", cor = "cor_resid"), function(stat) {
+    m = do.call(rbind, lapply(res_weigh[[tp]], `[[`, stat))
+    if (stat == "cor_resid") m = m[, off_diag_idx]
+    colnames(m) = if (stat == "cor_resid") cor_pairs else rq6y_labels
+    as_tibble(m) %>% mutate(draw = row_number()) %>% pivot_longer(-draw, names_to = "variable")
+  }, .id = "stat") %>%
+    mutate(timepoint = rq1y_twin_labels_clean_extrashort[tp])
+}) %>%
+  mutate(variant = "Weighted")
+
+# ACE: elements 2 and 4 of $ace are the weighted − original differences (males, females), as in 9_
+ace_draws_weigh = map_dfr(seq_along(rq1y_twin1), function(tp) {
+  map_dfr(res_weigh[[tp]], function(x) bind_rows(x$ace[[2]], x$ace[[4]]), .id = "draw") %>%
+    filter(par %in% c("a", "c", "e")) %>%
+    transmute(par, name, sex, value, draw,
+              timepoint = rq1y_twin_labels_clean_extrashort[tp], variable = rq6y_labels[match(name, rq6y)])
+}) %>%
+  mutate(variant = "Weighted")
+
+ace_weigh = summarise_ace_draws(ace_draws_weigh)
+
+rm(res_weigh); gc()
+
+testthat::test_that("Weighted results: off-diagonal correlations only", {
+  testthat::expect_equal(off_diag_idx, c(2, 3, 4, 6, 7, 9))
+})
+
+draws     = list(draws_unadj, draws_weigh)
+ace       = list(ace_unadj, ace_weigh)
+ace_draws = list(ace_draws_weigh)                                               # no per-draw ACE for Unadjusted: 6_rq6_1 saves only the summary
+for (v in names(variant_files)) {
+  res = readRDS(variant_files[[v]])
+  draws[[v]]     = extract_imputed(res, v)
+  ace_draws[[v]] = extract_imputed_ace_draws(res, v)
+  ace[[v]]       = summarise_ace_draws(ace_draws[[v]])
+  rm(res); gc()
+}
+draws     = bind_rows(draws)     %>% mutate(variant = factor(variant, levels = variant_levels), timepoint = factor(timepoint, levels = rq1y_twin_labels_clean_extrashort))
+ace       = bind_rows(ace)       %>% mutate(variant = factor(variant, levels = variant_levels), timepoint = factor(timepoint, levels = rq1y_twin_labels_clean_extrashort))
+ace_draws = bind_rows(ace_draws) %>% mutate(variant = factor(variant, levels = variant_levels), timepoint = factor(timepoint, levels = rq1y_twin_labels_clean_extrashort))
+
+testthat::test_that("ACE draws: 10,000 complete draws per variant, time point, component, outcome and sex", {
+  n = ace_draws %>% dplyr::count(variant, timepoint, par, variable, sex)
+  testthat::expect_true(all(n$n == 10000))
+  testthat::expect_false(anyNA(ace_draws$value))
+})
+
+testthat::test_that("Each variant has 10,000 draws per statistic, variable and time point", {
+  n = draws %>% dplyr::count(variant, timepoint, stat, variable)
+  testthat::expect_true(all(n$n == 10000))
+  testthat::expect_true(all(draws$n_imputations[!is.na(draws$n_imputations)] == 250))
+})
+```
+
+## Summary across outcomes
+
+Mean absolute bias and root mean squared error (RMSE, over bootstrap draws: combines bias and variability) for each statistic, averaged over the outcomes (or the 6 correlations). Lower is better.
+
+**How the bootstrap draws and estimates are computed.** Every method has 10,000 bootstrap draws per attrition time point.
+
+- **Resampling.** Each draw resamples families (twin pairs) with replacement. The same resampled families are used for the adjusted attritioned data and the original full-sample data, so each draw gives a paired bias estimate: adjusted attritioned estimate − original estimate.
+- **Imputation (Inclusive and quickpred).** 40 draws in each of the 250 imputed datasets (`8_rq6_2_run_bootstrapping.R`, `15_quickpred_4_run_bootstrapping.R`). Pooling the draws across imputations means the intervals include both sampling variability and between-imputation variability. The imputation models are not refitted in each draw, and the quickpred selection is not repeated, so the uncertainty from choosing the auxiliary variables is not included.
+- **Weighting.** 10,000 draws (`7_rq6_1_weighting.R`). The response-propensity models and weights are re-estimated within each resample.
+- **Unadjusted.** 10,000 draws (`6_rq6_1_run_bootstrap_attritioning.R`).
+
+The estimates are calculated as follows:
+
+- **Per-estimate intervals** (forest plots, ACE): the point is the mean bias across the 10,000 draws. The 95% CI is the 2.5% and 97.5% percentiles of the draws (`ggdist::mean_qi`). The p-value comes from the probability of direction, i.e. the proportion of draws with the same sign as the mean (`bayestestR::p_direction`, converted with `pd_to_p`). It is then Holm-adjusted (p<sub>Holm</sub>; see below).
+- **Mean absolute bias plot:** each point is the mean, across outcomes (or the 6 correlation pairs), of the absolute mean bias, as in the table. The ACE panels average over the 4 outcomes × 2 sexes, separately for A, C and E. No confidence intervals are shown. A simple percentile interval for an average of absolute values is biased upward when the true bias is close to zero. The forest plots below give the uncertainty for each estimate.
+
+**Multiple comparisons (Holm correction).** "Significantly biased" means p<sub>Holm</sub> < .05. The Holm correction controls the family-wise error rate within a family: a set of similar tests corrected together. The families are kept small and are defined as in `8_rq6_3` and `9_`. Each row of the table below is one family, and the last column says how many separate families of that kind there are.
+
+| Statistic | Tests corrected together (one family) | Tests per family | Separate family for each |
+|---|---|---|---|
+| SMD | bias in the SMD of the 4 outcomes | 4 | method × time point |
+| Variance % change | bias in the variance of the 4 outcomes | 4 | method × time point |
+| Correlation change | bias in the 6 correlations between the outcomes | 6 | method × time point |
+| ACE | bias in A, C and E for the 4 outcomes, for both sexes | 24 | method × time point |
+| Head-to-head (quickpred vs Inclusive) | difference in \|bias\| for the 4 outcomes (SMD, variance) or the 6 correlations | 4 or 6 | time point × statistic |
+
+For example, the SMD p-values for Imputation (quickpred) at Y21 form one family of 4 tests, and are corrected separately from the SMD p-values for the other methods and time points. Nothing is corrected across methods, time points or statistics. The family-wise error rate is therefore controlled within each family of 4–24 tests, not across the whole document.
+
+```{r summary-table}
+
+bias = draws %>%
+  group_by(variant, timepoint, stat, variable) %>%
+  reframe(.mean_qi_pd(value), rmse = sqrt(mean(value^2))) %>%
+  group_by(variant, timepoint, stat) %>%
+  mutate(pval_adj = p.adjust(pval, method = "holm")) %>%                         # Holm family: method x time point x statistic (4 outcomes or 6 correlation pairs)
+  ungroup()
+
+ace = ace %>%
+  group_by(variant, timepoint) %>%
+  mutate(pval_adj = p.adjust(pval, method = "holm")) %>%                         # Holm family: method x time point (A, C, E x 4 outcomes x 2 sexes = 24 tests; as RQ2)
+  ungroup()
+
+testthat::test_that("Holm family sizes", {
+  testthat::expect_true(all((bias %>% dplyr::count(variant, timepoint, stat) %>% mutate(ok = n == ifelse(stat == "cor", 6, 4)))$ok))
+  testthat::expect_true(all((ace %>% dplyr::count(variant, timepoint))$n == 24))
+})
+
+stat_labels = c(smd = "SMD", var = "Variance % change", cor = "Correlation change")
+
+bias %>%
+  group_by(stat, timepoint, variant) %>%
+  summarise(mean_abs_bias = mean(abs(y)), mean_rmse = mean(rmse), n_biased = sum(pval_adj < .05), n = dplyr::n(), .groups = "drop") %>%
+  mutate(stat = factor(stat_labels[stat], levels = stat_labels), n_biased = paste0(n_biased, "/", n),
+         variant = factor(variant_plot_labels[as.character(variant)], levels = variant_plot_labels[variant_levels])) %>%   # same method labels as the plots
+  select(-n) %>%
+  pivot_wider(names_from = variant, values_from = c(mean_abs_bias, mean_rmse, n_biased), names_glue = "{variant}__{.value}") %>%
+  arrange(stat, timepoint) %>%
+  gt(groupname_col = "stat", rowname_col = "timepoint") %>%
+  tab_spanner_delim(delim = "__") %>%
+  fmt_number(columns = contains("mean_"), decimals = 3) %>%
+  cols_label_with(fn = ~ str_replace_all(.x, c("mean_abs_bias" = "|Bias|", "mean_rmse" = "RMSE", "n_biased" = "Biased"))) %>%
+  tab_style(style = cell_text(size = px(11)), locations = list(cells_body(), cells_stub(), cells_column_labels(), cells_column_spanners(), cells_row_groups())) %>%
+  tab_footnote(md("|Bias| = mean absolute bias across outcomes (or correlation pairs). RMSE = root mean squared difference from the original estimate across bootstrap draws, averaged across outcomes. Biased = number of estimates significantly different from the original (p<sub>Holm</sub> < .05; Holm-corrected over the 4 outcomes, or the 6 correlation pairs, separately for each method, time point and statistic)."))
+```
+
+```{r summary-plot}
+#| results: asis
+#| fig-height: 8
+
+# Show and save each plot twice: with all methods, then without Imputation (Inclusive)
+# (chunks calling it use results: asis, so the text and links print as markdown)
+show_both = function(p, name, width, height) {
+  p_no_inc = p %+% droplevels(filter(p$data, variant != "Inclusive"))
+  links = function(f) paste0("[PNG](plots/pngs/", f, ".png) · [PDF](plots/pdfs/", f, ".pdf)")
+  save_plot(name, width = width, height = height, plot = p)
+  save_plot(paste0(name, "_no_inclusive"), width = width, height = height, plot = p_no_inc)
+  cat("\n\n**All four methods**\n\n")
+  print(p)
+  cat("\n\nDownload:", links(name), "\n\n")
+  cat("\n\n**Excluding Imputation (Inclusive)**\n\n")
+  print(p_no_inc)
+  cat("\n\nDownload:", links(paste0(name, "_no_inclusive")), "\n\n")
+}
+
+# ACE: mean |bias| across the 4 outcomes x 2 sexes, separately for A, C and E
+ace_stat_labels = c(a = "ACE: A", c = "ACE: C", e = "ACE: E")
+
+ace_mean_abs_bias = ace %>%
+  group_by(stat = par, timepoint, variant) %>%
+  summarise(mean_abs_bias = mean(abs(y)), .groups = "drop") %>%
+  mutate(stat = ace_stat_labels[stat])
+
+p = bias %>%
+  group_by(stat, timepoint, variant) %>%
+  summarise(mean_abs_bias = mean(abs(y)), .groups = "drop") %>%
+  mutate(stat = stat_labels[stat]) %>%
+  bind_rows(ace_mean_abs_bias) %>%
+  mutate(stat = factor(stat, levels = c(stat_labels, ace_stat_labels))) %>%
+  ggplot(aes(x = timepoint, y = mean_abs_bias, colour = variant, shape = variant, group = variant)) +
+  geom_line(position = position_dodge(width = 0.4)) +
+  geom_point(size = 2.2, position = position_dodge(width = 0.4)) +
+  facet_wrap(~ stat, scales = "free_y", ncol = 3) +
+  expand_limits(y = 0) +
+  scale_colour_manual(values = variant_colours, labels = variant_plot_labels) +
+  scale_shape_manual(values = variant_shapes, labels = variant_plot_labels) +
+  labs(x = "Attrition time point", y = "Mean absolute bias", colour = NULL, shape = NULL) +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1), legend.position = "bottom")
+
+show_both(p, "16_mean_abs_bias", width = 9, height = 8)
+```
+
+
+The same plot with the ACE components combined: the ACE panel is the mean |bias| across all 24 ACE estimates (A, C and E × 4 outcomes × 2 sexes).
+
+```{r summary-plot-ace-combined}
+#| results: asis
+#| fig-height: 5
+
+ace_combined_label = "ACE (A, C & E)"
+
+p = bias %>%
+  group_by(stat, timepoint, variant) %>%
+  summarise(mean_abs_bias = mean(abs(y)), .groups = "drop") %>%
+  # variance bias is a proportional change: x 100 so the panel is in percent
+  mutate(mean_abs_bias = ifelse(stat == "var", mean_abs_bias * 100, mean_abs_bias),
+         stat = stat_labels[stat]) %>%
+  bind_rows(
+    ace %>%
+      group_by(timepoint, variant) %>%
+      summarise(mean_abs_bias = mean(abs(y)), .groups = "drop") %>%
+      mutate(stat = ace_combined_label)
+  ) %>%
+  mutate(
+    # point labels: variance in percent (1 decimal); all others 3 decimals
+    # with the leading zero dropped (0.012 -> .012)
+    value_label = ifelse(
+      stat == stat_labels[["var"]],
+      paste0(sprintf("%.1f", mean_abs_bias), "%"),
+      sub("^(-?)0\\.", "\\1.", sprintf("%.3f", mean_abs_bias))
+    ),
+    stat = factor(stat, levels = c(stat_labels, ace_combined_label))
+  ) %>%
+  ggplot(aes(x = timepoint, y = mean_abs_bias, colour = variant, shape = variant, group = variant)) +
+  geom_line(position = position_dodge(width = 0.4)) +
+  geom_point(size = 3.3, position = position_dodge(width = 0.4)) +             # 50% larger than other plots (Fig 5)
+  # value labels in each method's colour: start at the (dodged) point, then
+  # repelled vertically only, so labels at the same time point don't overlap
+  # each other or the points
+  ggrepel::geom_label_repel(
+    aes(label = value_label),
+    position           = position_dodge(width = 0.4),
+    direction          = "y",
+    size               = 2.1,
+    fill               = alpha("white", 0.8),                                 # keeps labels legible where they cross a line
+    label.size         = NA,                                                  # no label border
+    label.padding      = 0.08,
+    box.padding        = 0.25,
+    point.padding      = 0.3,                                                 # keep labels off the points
+    force              = 2,
+    min.segment.length = Inf,                                                 # no connector lines
+    max.overlaps       = Inf,
+    seed               = 1,
+    show.legend        = FALSE
+  ) +
+  facet_wrap(~ stat, scales = "free_y", nrow = 1) +
+  expand_limits(y = 0) +
+  # Breaks/labels functions are called per panel but don't know which panel,
+  # so the variance panel (in percent) is identified by its range: it is the
+  # only panel extending above 1 (the others are < .2).
+  # - variance panel: breaks every 2 percentage points, labelled "2%"
+  # - other panels: default breaks, leading zero dropped (0.05 -> .05);
+  #   a break at exactly zero is shown as "0"
+  scale_y_continuous(
+    breaks = function(lims) {
+      if (max(lims, na.rm = TRUE) > 1) seq(0, floor(max(lims, na.rm = TRUE) / 2) * 2, by = 2) else scales::extended_breaks()(lims)
+    },
+    expand = expansion(mult = c(0.05, 0.12)),                                 # headroom for the top labels
+    labels = function(x) {
+      if (max(x, na.rm = TRUE) > 1) return(ifelse(is.na(x), NA, paste0(x, "%")))
+      lab = sub("^(-?)0\\.", "\\1.", trimws(format(x, trim = TRUE)))
+      ifelse(is.na(x), NA, ifelse(x == 0, "0", lab))
+    }
+  ) +
+  scale_colour_manual(values = variant_colours, labels = variant_plot_labels) +
+  scale_shape_manual(values = variant_shapes, labels = variant_plot_labels) +
+  labs(x = "Attrition time point", y = "Mean absolute bias\n(vs original estimate)", colour = NULL, shape = NULL) +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1), legend.position = "bottom")
+
+show_both(p, "16_mean_abs_bias_ace_combined", width = 11, height = 5)
+```
+
+### Percentage reduction in mean absolute bias
+
+Percentage reduction in the mean absolute bias (the metric in the plot above) relative to the unadjusted attritioned data, for each correction method, statistic and attrition time point: 100 × (mean |bias|<sub>Unadjusted</sub> − mean |bias|<sub>method</sub>) / mean |bias|<sub>Unadjusted</sub>. 100% = bias fully removed; negative values (red) = the method increased bias. The last row of each statistic is the average of the per-time-point percentages.
+
+```{r pct-reduction-table}
+
+pct_reduction = bias %>%
+  group_by(stat, timepoint, variant) %>%
+  summarise(mean_abs_bias = mean(abs(y)), .groups = "drop") %>%
+  mutate(stat = stat_labels[stat]) %>%
+  bind_rows(
+    ace %>%
+      group_by(timepoint, variant) %>%
+      summarise(mean_abs_bias = mean(abs(y)), .groups = "drop") %>%
+      mutate(stat = ace_combined_label)
+  ) %>%
+  group_by(stat, timepoint) %>%
+  mutate(unadj_abs_bias = mean_abs_bias[variant == "Unadjusted"],
+         pct_reduction  = 100 * (unadj_abs_bias - mean_abs_bias) / unadj_abs_bias) %>%
+  ungroup()
+
+testthat::test_that("% reduction: one unadjusted reference per statistic and time point", {
+  n_ref = pct_reduction %>% filter(variant == "Unadjusted") %>% dplyr::count(stat, timepoint)
+  testthat::expect_true(all(n_ref$n == 1))
+  testthat::expect_equal(nrow(n_ref), length(c(stat_labels, ace_combined_label)) * nlevels(pct_reduction$timepoint))
+})
+
+pct_method_cols = unname(variant_plot_labels[setdiff(variant_levels, "Unadjusted")])
+
+pct_wide = pct_reduction %>%
+  filter(variant != "Unadjusted") %>%
+  mutate(method = factor(variant_plot_labels[as.character(variant)], levels = pct_method_cols),
+         stat   = factor(stat, levels = c(stat_labels, ace_combined_label))) %>%
+  select(stat, timepoint, unadj_abs_bias, method, pct_reduction) %>%
+  pivot_wider(names_from = method, values_from = pct_reduction) %>%
+  arrange(stat, timepoint) %>%
+  mutate(stat = as.character(stat), timepoint = as.character(timepoint))
+
+# Average across time points: mean of the per-time-point % reductions (and of the unadjusted mean |bias|),
+# separately for each statistic and method; added as the last row of each statistic group
+pct_avg = pct_wide %>%
+  group_by(stat) %>%
+  summarise(across(c(unadj_abs_bias, all_of(pct_method_cols)), mean), n_tp = dplyr::n(), .groups = "drop") %>%
+  mutate(timepoint = "Average across time points")
+
+testthat::test_that("% reduction averages: each average is over all shown time points", {
+  testthat::expect_true(all(pct_avg$n_tp == length(rq1y_twin)))
+})
+
+pct_wide = bind_rows(pct_wide, select(pct_avg, -n_tp)) %>%
+  mutate(stat = factor(stat, levels = c(stat_labels, ace_combined_label))) %>%
+  arrange(stat, timepoint == "Average across time points") %>%                     # average last within each statistic
+  mutate(stat = as.character(stat))
+avg_rows = which(pct_wide$timepoint == "Average across time points")
+
+pct_tbl = pct_wide %>%
+  gt(groupname_col = "stat", rowname_col = "timepoint") %>%
+  tab_header(title = "Percentage reduction in mean absolute bias relative to the unadjusted attritioned data") %>%
+  cols_label(unadj_abs_bias = md("Unadjusted<br>mean |bias|")) %>%
+  tab_spanner("% reduction in mean |bias|", columns = all_of(pct_method_cols)) %>%
+  fmt_number(columns = unadj_abs_bias, decimals = 3) %>%
+  fmt_number(columns = all_of(pct_method_cols), decimals = 1, pattern = "{x}%") %>%
+  cols_align("center", columns = -timepoint) %>%
+  tab_style(style = cell_text(weight = "bold"), locations = cells_row_groups()) %>%
+  tab_style(style = cell_text(size = px(11)), locations = list(cells_body(), cells_stub(), cells_column_labels(), cells_column_spanners(), cells_row_groups())) %>%
+  tab_footnote(md(paste0(
+    "% reduction = 100 × (mean |bias|<sub>Unadjusted</sub> − mean |bias|<sub>method</sub>) / mean |bias|<sub>Unadjusted</sub>. ",
+    "Mean |bias| = mean absolute bias across the 4 outcomes (SMD, variance), the 6 correlation pairs, or the 24 ACE estimates ",
+    "(A, C and E × 4 outcomes × 2 sexes), as in the plot above. Variance bias is a proportional change. ",
+    "Negative values (red) = the method increased bias. Shaded: the method with the largest reduction in each row. ",
+    "Average across time points (bold) = mean of the per-time-point values for that statistic and method."))) %>%
+  tab_style(style = list(cell_text(weight = "bold"), cell_borders(sides = "top", color = "grey50")),
+            locations = list(cells_body(rows = avg_rows), cells_stub(rows = avg_rows)))
+
+# Negative reductions in red; largest reduction in each row shaded
+best_method = apply(as.matrix(pct_wide[, pct_method_cols]), 1, function(r) pct_method_cols[which.max(r)])
+for (m in pct_method_cols) {
+  neg_rows  = which(pct_wide[[m]] < 0)
+  best_rows = which(best_method == m)
+  if (length(neg_rows))  pct_tbl = pct_tbl %>% tab_style(cell_text(color = "#C0392B"), cells_body(columns = all_of(m), rows = neg_rows))
+  if (length(best_rows)) pct_tbl = pct_tbl %>% tab_style(cell_fill(color = "#E6E6E6"), cells_body(columns = all_of(m), rows = best_rows))
+}
+pct_tbl
+```
+
+
+Root mean squared error (RMSE) of each estimate across the 10,000 bootstrap draws, sqrt(mean(bias²)), averaged across outcomes (or the 6 correlation pairs, or the 4 outcomes × 2 sexes for ACE). It combines bias and variability. Lower is better. Unadjusted is missing from the ACE panels because its per-draw ACE values were not saved.
+
+```{r rmse-plot}
+#| results: asis
+#| fig-height: 8
+
+ace_rmse = ace_draws %>%
+  group_by(variant, timepoint, par, variable, sex) %>%
+  summarise(rmse = sqrt(mean(value^2)), .groups = "drop") %>%
+  group_by(stat = par, timepoint, variant) %>%
+  summarise(mean_rmse = mean(rmse), .groups = "drop") %>%
+  mutate(stat = ace_stat_labels[stat])
+
+p = bias %>%
+  group_by(stat, timepoint, variant) %>%
+  summarise(mean_rmse = mean(rmse), .groups = "drop") %>%
+  mutate(stat = stat_labels[stat]) %>%
+  bind_rows(ace_rmse) %>%
+  mutate(stat = factor(stat, levels = c(stat_labels, ace_stat_labels))) %>%
+  ggplot(aes(x = timepoint, y = mean_rmse, colour = variant, shape = variant, group = variant)) +
+  geom_line(position = position_dodge(width = 0.4)) +
+  geom_point(size = 2.2, position = position_dodge(width = 0.4)) +
+  facet_wrap(~ stat, scales = "free_y", ncol = 3) +
+  expand_limits(y = 0) +
+  scale_colour_manual(values = variant_colours, labels = variant_plot_labels, drop = FALSE) +
+  scale_shape_manual(values = variant_shapes, labels = variant_plot_labels, drop = FALSE) +
+  labs(x = "Attrition time point", y = "Mean RMSE", colour = NULL, shape = NULL) +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1), legend.position = "bottom")
+
+show_both(p, "16_rmse", width = 9, height = 8)
+```
+
+Number of estimates significantly biased (p<sub>Holm</sub> < .05) for each method, statistic and time point. The maximum in each panel is the number of estimates: 4 outcomes (SMD, variance), 6 correlation pairs, or 4 outcomes × 2 sexes (ACE components). The tests are Holm-corrected in the families listed in the table above.
+
+```{r n-biased-plot}
+#| results: asis
+#| fig-height: 8
+
+# Plot labels with a subscripted "Holm" (plotmath), reused in the forest plots below
+subtitle_holm = quote("Faded: not significantly different from the original estimate (" * italic(p)[Holm] >= ".05" * ")")
+
+n_biased = bias %>%
+  group_by(stat, timepoint, variant) %>%
+  summarise(n_biased = sum(pval_adj < .05), n = dplyr::n(), .groups = "drop") %>%
+  mutate(stat = stat_labels[stat]) %>%
+  bind_rows(
+    ace %>%
+      group_by(stat = par, timepoint, variant) %>%
+      summarise(n_biased = sum(pval_adj < .05), n = dplyr::n(), .groups = "drop") %>%
+      mutate(stat = ace_stat_labels[stat])
+  ) %>%
+  mutate(stat = factor(paste0(stat, " (of ", n, ")"), levels = paste0(c(stat_labels, ace_stat_labels), " (of ", c(4, 4, 6, 8, 8, 8), ")")))
+
+testthat::test_that("n-biased plot: facet labels match the number of estimates", {
+  testthat::expect_false(anyNA(n_biased$stat))
+})
+
+p = ggplot(n_biased, aes(x = timepoint, y = n_biased, colour = variant, shape = variant, group = variant)) +
+  geom_blank(aes(y = n)) +                                                       # y-axis runs from 0 to the number of estimates in each panel
+  geom_line(position = position_dodge(width = 0.4)) +
+  geom_point(size = 2.2, position = position_dodge(width = 0.4)) +
+  facet_wrap(~ stat, scales = "free_y", ncol = 3) +
+  scale_y_continuous(breaks = function(lims) seq(0, floor(lims[2])), limits = c(0, NA)) +
+  scale_colour_manual(values = variant_colours, labels = variant_plot_labels) +
+  scale_shape_manual(values = variant_shapes, labels = variant_plot_labels) +
+  labs(x = "Attrition time point", y = quote("Number of significantly biased estimates (" * italic(p)[Holm] < ".05" * ")"), colour = NULL, shape = NULL) +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1), legend.position = "bottom", panel.grid.minor = element_blank())
+
+show_both(p, "16_n_biased", width = 9, height = 8)
+```
+
+## Bias by parameter: all methods
+
+One row per parameter, one column pair per method. Bias = mean bias across the 10,000 bootstrap draws [95% percentile interval]; RMSE = root mean squared bias across the draws. **Bold**: significantly biased (p<sub>Holm</sub> < .05, same Holm families as above). Shaded: the method with the smallest |bias| for that parameter.
+
+```{r parameter-tables}
+
+method_cols = variant_plot_labels[variant_levels]
+
+# d: one row per method x parameter, with y, ymin, ymax, pval_adj, rmse, a `group` and a `parameter` column (factors, in display order)
+method_table = function(d, footnote) {
+  d = d %>%
+    mutate(method = factor(variant_plot_labels[as.character(variant)], levels = method_cols),
+           est    = sprintf("%.3f [%.3f, %.3f]", y, ymin, ymax),
+           sig    = pval_adj < .05) %>%
+    group_by(group, parameter) %>%
+    mutate(best = abs(y) == min(abs(y))) %>%
+    ungroup() %>%
+    arrange(group, parameter)
+
+  display = d %>%
+    select(group, parameter, method, est, rmse) %>%
+    pivot_wider(names_from = method, values_from = c(est, rmse), names_glue = "{method}__{.value}")
+  flags = d %>%
+    select(group, parameter, method, sig, best) %>%
+    pivot_wider(names_from = method, values_from = c(sig, best), names_glue = "{.value}_{method}")
+  wide = left_join(display, flags, by = c("group", "parameter")) %>%
+    arrange(group, parameter) %>%
+    mutate(group = as.character(group), parameter = as.character(parameter))
+
+  methods = intersect(method_cols, unique(as.character(d$method)))
+  tbl = wide %>%
+    select(group, parameter, all_of(as.vector(rbind(paste0(methods, "__est"), paste0(methods, "__rmse")))), starts_with("sig_"), starts_with("best_")) %>%
+    gt(groupname_col = "group", rowname_col = "parameter") %>%
+    cols_hide(c(starts_with("sig_"), starts_with("best_"))) %>%
+    tab_spanner_delim(delim = "__") %>%
+    cols_label_with(fn = ~ str_replace_all(.x, c("^est$" = "Bias [95% CI]", "^rmse$" = "RMSE"))) %>%
+    fmt_number(columns = ends_with("__rmse"), decimals = 3) %>%
+    sub_missing(missing_text = "—") %>%
+    tab_style(style = cell_text(size = px(11)), locations = list(cells_body(), cells_stub(), cells_column_labels(), cells_column_spanners(), cells_row_groups())) %>%
+    tab_style(style = cell_text(weight = "bold"), locations = cells_row_groups()) %>%
+    tab_footnote(md(footnote))
+
+  for (m in methods) {
+    sig_rows  = which(wide[[paste0("sig_", m)]] %in% TRUE)
+    best_rows = which(wide[[paste0("best_", m)]] %in% TRUE)
+    if (length(sig_rows))  tbl = tbl %>% tab_style(cell_text(weight = "bold"),  cells_body(columns = paste0(m, "__est"), rows = sig_rows))
+    if (length(best_rows)) tbl = tbl %>% tab_style(cell_fill(color = "#E6E6E6"), cells_body(columns = paste0(m, c("__est", "__rmse")), rows = best_rows))
+  }
+  tbl
+}
+
+# Means, variances and correlations
+bias %>%
+  mutate(group     = factor(paste0(stat_labels[stat], " · ", timepoint),
+                            levels = paste0(rep(stat_labels, each = nlevels(timepoint)), " · ", levels(timepoint))),
+         parameter = factor(variable, levels = c(rq6y_labels, cor_pairs))) %>%
+  { testthat::expect_false(anyNA(.$parameter) || anyNA(.$group)); . } %>%
+  method_table("Bias in the SMD and correlations: adjusted attritioned − original. Bias in the variance: proportional change (adjusted attritioned vs original). Bold: p<sub>Holm</sub> < .05. Shaded: smallest |bias| for the parameter.")
+```
+
+```{r parameter-table-ace}
+
+ace_rmse_each = ace_draws %>%
+  group_by(variant, timepoint, par, variable, sex) %>%
+  summarise(rmse = sqrt(mean(value^2)), .groups = "drop")
+
+ace %>%
+  left_join(ace_rmse_each, by = c("variant", "timepoint", "par", "variable", "sex")) %>%
+  mutate(group     = factor(paste0(toupper(par), " · ", timepoint),
+                            levels = paste0(rep(c("A", "C", "E"), each = nlevels(timepoint)), " · ", levels(timepoint))),
+         parameter = factor(paste0(variable, " (", str_to_lower(sex), ")"),
+                            levels = paste0(rep(rq6y_labels, each = 2), " (", c("male", "female"), ")"))) %>%
+  { testthat::expect_false(anyNA(.$parameter) || anyNA(.$group)); . } %>%
+  method_table("Bias in the A, C and E components (adjusted attritioned − original), separately for each sex. Bold: p<sub>Holm</sub> < .05 (Holm family: method × time point, both sexes). Shaded: smallest |bias| for the parameter. RMSE is not available for Unadjusted (only the summary of its ACE draws was saved).")
+```
+
+## Bias by parameter: unadjusted, weighting and imputation
+
+Bias in each mean (SMD), variance and correlation for the three main approaches: no correction, weighting and imputation (quickpred). Columns are the statistics, rows the attrition time points, and the parameters run along the x-axis. Each point is the mean bias across the 10,000 bootstrap draws, and the bar is its 95% percentile interval. The rotated label above each estimate gives the bias [95% CI]. Variance bias is shown as a percentage change. 0 = no bias (dashed line).
+
+```{r bias-by-parameter-main}
+#| fig-height: 9
+#| fig-width: 13
+
+main_variants = intersect(c("Unadjusted", "Weighted", "quickpred"), variant_levels)
+main_stat_titles = c(smd = "Means (SMD)", var = "Variances (% change)", cor = "Correlations")
+
+main_labels = c(Unadjusted = "Unadjusted", Weighted = "Weighted", quickpred = "Imputation")[main_variants]   # quickpred is the main imputation model
+
+# Number formats: drop the leading zero (0.012 -> .012, -0.012 -> -.012); variance in percent
+fmt_num = function(x, digits = 3) {
+  s = sprintf(paste0("%.", digits, "f"), x)
+  s = sub("^-(0\\.0+)$", "\\1", s)                                                     # no negative zero (-0.00 -> 0.00)
+  sub("^(-?)0\\.", "\\1.", s)
+}
+fmt_val = function(x, s) ifelse(rep_len(s, length(x)) == "var", paste0(sprintf("%.1f", x), "%"), fmt_num(x))   # s: scalar or vector
+# Plot labels: 2 decimals; variance in % with 1 decimal and no % sign (the axis gives the unit)
+fmt_lab = function(x, s) ifelse(rep_len(s, length(x)) == "var", sprintf("%.1f", x), fmt_num(x, 2))
+
+# Short parameter names for the x-axis (same order as rq6y_labels and cor_pairs)
+short_outcomes = c("Depression", "Externalising", "Cognition", "GCSE")
+short_params   = c(setNames(short_outcomes, rq6y_labels),
+                   setNames(paste0(short_outcomes[cor_index[, "row"]], " ×\n", short_outcomes[cor_index[, "col"]]), cor_pairs))
+
+bias_main = bias %>%
+  filter(variant %in% main_variants) %>%
+  mutate(variant   = droplevels(variant),
+         across(c(y, ymin, ymax), ~ ifelse(stat == "var", .x * 100, .x)),                    # variance: proportional change -> percent
+         label     = paste0(fmt_lab(y, stat), " [", fmt_lab(ymin, stat), ", ", fmt_lab(ymax, stat), "]"),
+         parameter = factor(short_params[variable], levels = unique(short_params)))
+
+testthat::test_that("Main bias plot: 3 methods x 3 time points per parameter, all parameters labelled", {
+  testthat::expect_true(all((bias_main %>% dplyr::count(stat, variable))$n == length(main_variants) * nlevels(bias_main$timepoint)))
+  testthat::expect_false(anyNA(bias_main$parameter))
+})
+
+# One column per statistic (own y scale), one row per time point; parameters on the x-axis with the methods dodged.
+# Labels: rotated, starting at a common height above the highest interval in the column
+plot_param_bias = function(s, ylab, show_strip) {
+  d       = bias_main %>% filter(stat == s) %>% droplevels()
+  y_rng   = range(c(0, d$ymin, d$ymax))
+  label_y = y_rng[2] + 0.04 * diff(y_rng)
+  dodge   = position_dodge(width = 0.8)
+
+  ggplot(d, aes(x = parameter, y = y, ymin = ymin, ymax = ymax, colour = variant, shape = variant)) +
+    geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
+    geom_pointrange(size = .25, position = dodge) +
+    geom_text(aes(y = label_y, label = label), angle = 90, hjust = 0, size = 2.4, position = dodge, show.legend = FALSE) +
+    facet_grid(timepoint ~ .) +
+    scale_y_continuous(breaks = function(l) { b = scales::extended_breaks()(y_rng); b[b <= y_rng[2]] },   # no ticks in the label band
+                       labels = if (s == "var") function(x) paste0(x, "%") else function(x) fmt_num(x, 2),
+                       expand = expansion(mult = c(0.05, if (s == "var") 0.54 else 0.44))) +           # top band holds the labels (variance labels are longest)
+    scale_colour_manual(values = variant_colours, labels = main_labels, breaks = main_variants) +
+    scale_shape_manual(values = variant_shapes, labels = main_labels, breaks = main_variants) +
+    labs(x = NULL, y = ylab, title = main_stat_titles[[s]], colour = NULL, shape = NULL) +
+    theme_bw() +
+    theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank(),
+          axis.text.x = element_text(size = 9, colour = "black", angle = 45, hjust = 1), plot.title = element_text(size = 11),
+          strip.text.y = if (show_strip) element_text() else element_blank(),
+          strip.background.y = if (show_strip) element_rect() else element_blank())
+}
+
+p = (plot_param_bias("smd", "Bias (adjusted attritioned − original)", FALSE) |
+     plot_param_bias("var", "Bias (% change vs original)", FALSE) |
+     plot_param_bias("cor", "Bias (adjusted attritioned − original)", TRUE)) +
+  plot_layout(widths = c(4, 4, 6), guides = "collect") &
+  theme(legend.position = "bottom")
+
+print(p); save_plot("16_bias_param_all", width = 13, height = 9, plot = p)
+```
+
+## Mean absolute bias: unadjusted, weighting and imputation
+
+Condensed summary: mean absolute bias across the 4 means, the 4 variances (in %) or the 6 correlations, for the same three approaches. No confidence intervals (see the note on the mean absolute bias plot above). (Own section so it is not copied into the online supplement.)
+
+```{r mean-abs-bias-main}
+#| fig-height: 3.5
+
+mab_main = bias_main %>%
+  group_by(stat, timepoint, variant) %>%
+  summarise(mean_abs_bias = mean(abs(y)), .groups = "drop") %>%                              # variance already in percent
+  mutate(value_label = fmt_val(mean_abs_bias, stat),
+         stat        = factor(main_stat_titles[stat], levels = main_stat_titles))
+
+p = ggplot(mab_main, aes(x = timepoint, y = mean_abs_bias, colour = variant, shape = variant, group = variant)) +
+  geom_line(position = position_dodge(width = 0.3)) +
+  geom_point(size = 2.5, position = position_dodge(width = 0.3)) +
+  ggrepel::geom_text_repel(aes(label = value_label), position = position_dodge(width = 0.3), direction = "y",
+                           size = 2.3, point.padding = 0.25, box.padding = 0.2, min.segment.length = Inf,
+                           max.overlaps = Inf, seed = 1, show.legend = FALSE) +
+  facet_wrap(~ stat, scales = "free_y", nrow = 1) +
+  expand_limits(y = 0) +
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.12)),
+                     labels = function(x) {                                                   # variance panel (in %) is the only one above 1
+                       lab = if (max(x, na.rm = TRUE) > 1) paste0(x, "%") else sub("^(-?)0\\.", "\\1.", format(x, trim = TRUE, drop0trailing = TRUE))
+                       ifelse(is.na(x), NA, ifelse(x == 0, "0", lab))
+                     }) +
+  scale_x_discrete(labels = scales::label_wrap(10)) +
+  scale_colour_manual(values = variant_colours, labels = variant_plot_labels) +
+  scale_shape_manual(values = variant_shapes, labels = variant_plot_labels) +
+  labs(x = "Attrition time point", y = "Mean absolute bias", colour = NULL, shape = NULL) +
+  theme_bw() +
+  theme(legend.position = "bottom", panel.grid.minor = element_blank())
+
+print(p); save_plot("16_mean_abs_bias_main", width = 8, height = 3.5, plot = p)
+```
+
+## ACE estimates
+
+Bias in the ACE variance components (adjusted attritioned − original estimate) for each correction method. The table summarises each method and attrition time point across the 4 adolescent outcomes × 2 sexes: |Bias| is the mean absolute bias, and Biased is the number of these 8 estimates with p<sub>Holm</sub> < .05. The plots show the bias in each estimate with its 95% bootstrap interval, first for all four methods and then without Imputation (Inclusive).
+
+```{r ace}
+#| results: asis
+#| fig-height: 12
+
+ace = ace %>%                                                                   # pval_adj computed in summary-table (Holm family: method x time point, both sexes)
+  mutate(par = toupper(par), sex = str_to_title(sex))
+
+ace %>%
+  group_by(par, timepoint, variant) %>%
+  summarise(mean_abs_bias = mean(abs(y)), n_biased = sum(pval_adj < .05), n = dplyr::n(), .groups = "drop") %>%
+  mutate(n_biased = paste0(n_biased, "/", n),
+         variant  = factor(variant_plot_labels[as.character(variant)], levels = variant_plot_labels[variant_levels])) %>%   # same method labels as the plots
+  select(-n) %>%
+  pivot_wider(names_from = variant, values_from = c(mean_abs_bias, n_biased), names_glue = "{variant}__{.value}") %>%
+  arrange(par, timepoint) %>%
+  gt(groupname_col = "par", rowname_col = "timepoint") %>%
+  tab_spanner_delim(delim = "__") %>%
+  fmt_number(columns = contains("mean_"), decimals = 3) %>%
+  cols_label_with(fn = ~ str_replace_all(.x, c("mean_abs_bias" = "|Bias|", "n_biased" = "Biased"))) %>%
+  tab_style(style = cell_text(size = px(11)), locations = list(cells_body(), cells_stub(), cells_column_labels(), cells_column_spanners(), cells_row_groups())) %>%
+  tab_footnote(md("Mean absolute bias in ACE components across the 4 outcomes × 2 sexes. Biased = p<sub>Holm</sub> < .05 (Holm-corrected over the 24 tests for A, C and E × 4 outcomes × 2 sexes, separately for each method and time point)."))
+
+p = ace %>%
+  mutate(variable = factor(variable, levels = rq6y_labels), variant = fct_rev(variant)) %>%
+  ggplot(aes(x = y, xmin = ymin, xmax = ymax, y = variant, colour = variant, alpha = pval_adj < .05)) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey40") +
+  geom_pointrange(size = .2) +
+  facet_grid(variable + sex ~ par + timepoint, labeller = labeller(variable = label_wrap_gen(14))) +
+  scale_colour_manual(values = variant_colours, labels = variant_plot_labels) +
+  scale_alpha_manual(values = c("TRUE" = 1, "FALSE" = .3), guide = "none") +
+  labs(x = "Bias in ACE component (adjusted attritioned − original)", y = NULL, colour = NULL, subtitle = subtitle_holm) +
+  theme_bw() +
+  theme(strip.text.y = element_text(angle = 0, size = 7), strip.text.x = element_text(size = 7),
+        axis.text.x = element_text(size = 6, angle = 90, vjust = .5), axis.text.y = element_blank(), axis.ticks.y = element_blank(),
+        legend.position = "bottom")
+
+show_both(p, "16_bias_ace", width = 14, height = 9)
+```
+
+## Head-to-head: Imputation (quickpred) vs Imputation (Inclusive)
+
+For each estimate, the proportion of bootstrap draws in which Imputation (quickpred) is closer to the original estimate than Imputation (Inclusive) (P<sub>better</sub>; > .5 favours quickpred). As in `9_rq6_combined_bias_reduction_est.qmd`, draws are paired by index across two independent sets of bootstrap resamples, so this compares the two bias distributions rather than matched resamples. p = 2 × min(P<sub>better</sub>, 1 − P<sub>better</sub>), Holm-adjusted (p<sub>Holm</sub>) over the 4 outcomes (SMD, variance) or the 6 correlation pairs, separately for each time point and statistic.
+
+```{r head-to-head}
+#| eval: !expr 'all(c("quickpred", "Inclusive") %in% names(variant_files))'
+
+draws %>%
+  filter(variant %in% c("quickpred", "Inclusive")) %>%
+  select(variant, timepoint, stat, variable, draw, value) %>%
+  pivot_wider(names_from = variant, values_from = value) %>%
+  group_by(stat, timepoint, variable) %>%
+  summarise(
+    abs_bias_full      = abs(mean(`Inclusive`)),
+    abs_bias_quickpred = abs(mean(quickpred)),
+    p_better           = mean(abs(quickpred) < abs(`Inclusive`)),
+    .groups = "drop"
+  ) %>%
+  mutate(p = 2 * pmin(p_better, 1 - p_better)) %>%
+  group_by(stat, timepoint) %>%
+  mutate(p_adj = p.adjust(p, method = "holm")) %>%
+  ungroup() %>%
+  mutate(stat = factor(stat_labels[stat], levels = stat_labels)) %>%
+  arrange(stat, variable, timepoint) %>%
+  gt(groupname_col = "stat") %>%
+  fmt_number(columns = c(abs_bias_full, abs_bias_quickpred, p_better, p, p_adj), decimals = 3) %>%
+  cols_label(timepoint = "Time point", variable = "Outcome", abs_bias_full = "|Bias| Imputation (Inclusive)", abs_bias_quickpred = "|Bias| Imputation (quickpred)",
+             p_better = md("P<sub>better</sub>"), p = "p", p_adj = md("p<sub>Holm</sub>")) %>%
+  tab_style(style = cell_fill(color = "#d5e8d4"), locations = cells_body(rows = p_adj < .05 & p_better > .5)) %>%
+  tab_style(style = cell_fill(color = "#f8cecc"), locations = cells_body(rows = p_adj < .05 & p_better < .5)) %>%
+  tab_style(style = cell_text(size = px(11)), locations = list(cells_body(), cells_column_labels(), cells_row_groups())) %>%
+  tab_footnote(md("Green: quickpred significantly less biased; red: significantly more biased (p<sub>Holm</sub> < .05; Holm-corrected over the 4 outcomes, or the 6 correlation pairs, separately for each time point and statistic)."))
+```

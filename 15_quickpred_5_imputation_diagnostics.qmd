@@ -1,0 +1,467 @@
+---
+title: "S15 RQ3: Imputation diagnostics for the quickpred imputation"
+format:
+  html:
+    embed-resources: true
+    fig-width: 8
+    fig-height: 8
+    code-link: true
+    code-fold: true
+    code-tools: true
+    df-print: paged
+    toc: true
+    grid:
+      body-width: 1000px
+editor: source
+editor_options:
+  chunk_output_type: console
+---
+
+## Description
+
+Diagnostics for the multiple imputation with a data-driven set of auxiliary variables (`mice::quickpred`; `15_quickpred_1` to `15_quickpred_4`). The same diagnostics for the inclusive imputation are in `8_rq6_3_imputation_results.qmd`, and the bias of both imputations (compared with the unadjusted and weighted estimates), together with the variables quickpred selected, is in `16_method_comparison.qmd`.
+
+This document shows:
+
+1. **Fraction of missing information (FMI)** for the outcome means and for the change statistics (attritioned + imputed − original), next to the inclusive imputation. A smaller auxiliary set should not increase the FMI much if quickpred kept the informative variables.
+2. **FMI of the auxiliary variables** that were themselves imputed in the quickpred models.
+3. **Convergence**: trace plots of the mean and SD of the imputed outcome values over the 75 MICE iterations.
+
+Sample sizes after attritioning are the same for both imputations (see `8_rq6_3`).
+
+The genotyped attrition time point is not shown, as attritioning on genotyping had no effect on the estimates. The imputations at that time point were still run (`15_quickpred_1` to `15_quickpred_4`).
+
+## Load Data
+
+```{r load-data}
+#| output: false
+
+source("0_load_data_with_pgs.R")                                                # 0_load_data.R + the 12 PGS used as auxiliary variables (rq6z_pgs_vars)
+
+df = df %>%
+  filter(!(randomfamid %in% exclude_fams_rq1x)) %>%
+  filter(!(randomfamid %in% exclude_fams_onesib)) %>%
+  filter(!(randomfamid %in% exclude_fams_rq6y)) %>%
+  filter(random == 1)                                                           # one row per family, as in the imputation data (15_quickpred_1)
+
+range_participation_outcomes = 6:8                                             # the genotyped attrition time point (hasgeno, 9) is not shown: it had no effect on the estimates
+
+rq1y_twin                         = rq1y_twin[range_participation_outcomes]
+rq1y_twin1                        = rq1y_twin1[range_participation_outcomes]
+rq1y_twin_labels_clean            = rq1y_twin_labels_clean[range_participation_outcomes]
+rq1y_twin_labels_clean_extrashort = rq1y_twin_labels_clean_extrashort[range_participation_outcomes]
+
+tag = "_aux_quickpred"
+results_file = function(name, tag = "") file.path("results", paste0(name, tag, ".Rds"))
+
+aux_selection = readRDS(results_file("8_1_aux_selection", tag))[rq1y_twin]      # selected / dropped auxiliary variables per time point
+tasks         = readRDS(results_file("8_1_tasks", tag)) %>%
+  mutate(i = 1:nrow(.)) %>%                                                     # i = index into the full all_imputations list
+  filter(timepoint %in% rq1y_twin)
+
+rq6_imputation_vars = c(rq6y_all, rq6z_vars, rq6z_pgs_vars)
+tp_labels           = setNames(rq1y_twin_labels_clean_extrashort, rq1y_twin)
+
+variant_colours = c("Inclusive" = "#AA3377", "quickpred" = "#0072B2")   # Okabe-Ito colour-blind-safe palette, as in 16_
+
+# Variable labels (NULL-safe)
+label_of = function(v) sapply(v, function(x) {
+  l = if (x %in% colnames(df)) attr(df[[x]], "label") else NULL
+  if (is.null(l)) x else as.character(l)[1]
+})
+
+# Correlation pairs, in the order of compare_correlation() (lower triangle, column-major)
+cor_index = which(lower.tri(matrix(0, length(rq6y), length(rq6y))), arr.ind = TRUE)
+cor_pairs = paste0(rq6y_labels[cor_index[, "row"]], " × ", rq6y_labels[cor_index[, "col"]])
+```
+
+## Fraction of Missing Information
+
+### Sample means
+
+As in `8_rq6_3`: for each variable and time point, the K = 250 imputed means and their sampling variances (var / n) are pooled with Rubin's rules (`mice::pool.scalar`). For the outcomes, only the cases observed in the original sample are kept (the others are set back to missing after imputation), so the FMI reflects the attritioned cases only. In the quickpred models, auxiliary variables that were dropped at a time point are not imputed, so they get no FMI.
+
+```{r fmi-means-compute}
+
+# FMI of the sample mean of each numeric variable in `vars`, at each time point
+fmi_means = function(imputed_mice, vars, variant) {
+  map_dfr(rq1y_twin, function(tp) {                                             # shown time points only
+    imp_list = imputed_mice[[tp]]
+    map_dfr(vars, function(v) {
+      if (!v %in% colnames(imp_list[[1]]) || !is.numeric(imp_list[[1]][[v]])) return(NULL)
+      Q = sapply(imp_list, function(d) mean(d[[v]], na.rm = TRUE))                              # K imputed means
+      U = sapply(imp_list, function(d) stats::var(d[[v]], na.rm = TRUE) / sum(!is.na(d[[v]])))  # K sampling variances of the mean
+      fmi = tryCatch(mice::pool.scalar(Q = Q, U = U)$fmi, error = function(e) NA_real_)
+      tibble(timepoint = tp, variable = v, fmi = fmi)
+    })
+  }) %>%
+    mutate(variant = variant)
+}
+
+imputed_mice = readRDS(results_file("8_1_imputed_mice", tag))
+fmi_quickpred = fmi_means(imputed_mice, rq6_imputation_vars, "quickpred")
+rm(imputed_mice); gc()
+
+imputed_mice = readRDS(results_file("8_1_imputed_mice"))
+fmi_inclusive = fmi_means(imputed_mice, rq6_imputation_vars, "Inclusive")
+rm(imputed_mice); gc()
+
+# Dropped auxiliary variables were not imputed in the quickpred models: no FMI
+dropped_long = imap_dfr(aux_selection, function(x, tp) tibble(timepoint = tp, variable = x$dropped))
+
+fmi_all = bind_rows(
+  fmi_inclusive,
+  fmi_quickpred %>% anti_join(dropped_long, by = c("timepoint", "variable"))
+) %>%
+  mutate(
+    timepoint = factor(tp_labels[timepoint], levels = rq1y_twin_labels_clean_extrashort),
+    variant   = factor(variant, levels = names(variant_colours))
+  )
+
+testthat::test_that("FMI computed for all outcomes, time points and variants", {
+  n = fmi_all %>% filter(variable %in% rq6y_all) %>% dplyr::count(variant, timepoint)
+  testthat::expect_true(all(n$n == length(rq6y_all)))
+  testthat::expect_false(anyNA(fmi_all$fmi[fmi_all$variable %in% rq6y_all]))
+})
+```
+
+```{r fmi-means-outcomes-table}
+
+fmi_all %>%
+  filter(variable %in% rq6y) %>%                                                # twin 1 outcomes (twin 2 are near-identical)
+  mutate(variable = factor(rq6y_labels[match(variable, rq6y)], levels = rq6y_labels)) %>%
+  pivot_wider(names_from = variant, values_from = fmi) %>%
+  mutate(Difference = quickpred - Inclusive) %>%
+  arrange(timepoint, variable) %>%
+  gt(groupname_col = "timepoint", rowname_col = "variable") %>%
+  fmt_number(decimals = 3) %>%
+  tab_spanner("FMI", columns = c(Inclusive, quickpred, Difference)) %>%
+  cols_label(Difference = "quickpred − Inclusive") %>%
+  tab_style(style = cell_text(size = px(12)), locations = list(cells_body(), cells_stub(), cells_column_labels(), cells_row_groups())) %>%
+  tab_footnote("FMI of the twin 1 outcome means, by attrition time point. Positive differences: more information lost with the quickpred auxiliary set.")
+```
+
+### FMI of change statistics
+
+The fraction of missing information (FMI) is the share of an estimate's sampling variance that is due to the missing data: 0 means the imputations add no uncertainty, and values near 1 mean almost all the information about the estimate was lost to attrition. The table gives the FMI of each change statistic (imputed attritioned-sample estimate − original-sample estimate: SMD, variance % change and correlation change), by attrition time point, for the Inclusive and quickpred imputation models. The within-imputation variance is the variance across the 40 bootstrap resamples of each imputed dataset, and estimates are pooled over the 250 imputations with Rubin's rules (Barnard–Rubin degrees of freedom). A positive difference means less information is recovered with the smaller quickpred set of auxiliary variables.
+
+```{r fmi-changes}
+
+# res[[<timepoint><imputation>]]$<stat> is a list of 40 bootstrap vectors
+fmi_change = function(res, variant) {
+  map_dfr(seq_along(rq1y_twin), function(tp) {
+    nm = names(res)[str_detect(names(res), paste0("^", rq1y_twin[tp], "\\d+$"))]
+    map_dfr(c(smd = "smd", var = "var", cor = "cor_resid"), function(stat) {
+      map_dfr(nm, function(k) {
+        m = do.call(rbind, res[[k]][[stat]])                                    # bootstrap draws x variables
+        tibble(variable = if (stat == "cor_resid") cor_pairs else rq6y_labels,
+               Q_m = colMeans(m), U_m = apply(m, 2, stats::var))
+      })
+    }, .id = "stat") %>%
+      mutate(timepoint = rq1y_twin_labels_clean_extrashort[tp])
+  }) %>%
+    group_by(stat, timepoint, variable) %>%
+    summarise(m = dplyr::n(), Q_bar = mean(Q_m), W = mean(U_m), B = stats::var(Q_m), .groups = "drop") %>%
+    mutate(
+      T   = W + B + B / m,                                                      # total variance
+      r   = (1 + 1 / m) * B / W,                                                # relative increase in variance due to missingness
+      df  = (m - 1) * (1 + 1 / r)^2,                                            # Barnard-Rubin degrees of freedom
+      FMI = (r + 2 / (df + 3)) / (r + 1),
+      variant = variant
+    )
+}
+
+fmi_change_all = bind_rows(
+  fmi_change(readRDS(results_file("8_rq6_boot_compare_results")),      "Inclusive"),
+  fmi_change(readRDS(results_file("8_rq6_boot_compare_results", tag)), "quickpred")
+) %>%
+  mutate(
+    timepoint = factor(timepoint, levels = rq1y_twin_labels_clean_extrashort),
+    variant   = factor(variant, levels = names(variant_colours))
+  )
+gc()
+
+testthat::test_that("Change-statistic FMI: 250 imputations per estimate", {
+  testthat::expect_true(all(fmi_change_all$m == 250))
+})
+
+stat_labels = c(smd = "SMD", var = "Variance % change", cor = "Correlation change")
+
+fmi_change_all %>%
+  select(stat, timepoint, variable, variant, FMI) %>%
+  pivot_wider(names_from = variant, values_from = FMI) %>%
+  mutate(Difference = quickpred - Inclusive,
+         stat = factor(stat_labels[stat], levels = stat_labels)) %>%
+  arrange(stat, timepoint, variable) %>%
+  gt(groupname_col = c("stat", "timepoint"), rowname_col = "variable") %>%
+  fmt_number(decimals = 3) %>%
+  tab_spanner("FMI", columns = c(Inclusive, quickpred, Difference)) %>%
+  cols_label(Difference = "quickpred − Inclusive") %>%
+  tab_style(style = cell_text(size = px(11)), locations = list(cells_body(), cells_stub(), cells_column_labels(), cells_row_groups()))
+```
+
+### Plot: Inclusive vs quickpred
+
+```{r fmi-plot}
+#| fig-height: 9
+
+fmi_plot_data = bind_rows(
+  fmi_all %>%
+    filter(variable %in% rq6y) %>%
+    transmute(panel = "Outcome mean", timepoint, variable = rq6y_labels[match(variable, rq6y)], variant, FMI = fmi),
+  fmi_change_all %>%
+    transmute(panel = stat_labels[stat], timepoint, variable, variant, FMI)
+) %>%
+  mutate(panel = factor(panel, levels = c("Outcome mean", stat_labels)))
+
+ggplot(fmi_plot_data, aes(x = FMI, y = fct_rev(factor(variable, levels = c(rq6y_labels, cor_pairs))), colour = variant, shape = variant)) +
+  geom_point(size = 2, alpha = .85) +
+  facet_grid(panel ~ timepoint, scales = "free_y", space = "free_y") +
+  scale_colour_manual(values = variant_colours, labels = c("Inclusive" = "Imputation: Inclusive", "quickpred" = "Imputation: quickpred")) +
+  scale_shape_manual(values = c("Inclusive" = 15, "quickpred" = 18), labels = c("Inclusive" = "Imputation: Inclusive", "quickpred" = "Imputation: quickpred")) +
+  scale_x_continuous(limits = c(0, NA)) +
+  labs(x = "Fraction of missing information", y = NULL, colour = NULL, shape = NULL) +
+  theme_bw() +
+  theme(legend.position = "bottom", strip.text.y = element_text(angle = 0), axis.text.y = element_text(size = 7))
+
+save_plot("15_quickpred_fmi", width = 10, height = 9)
+```
+
+### Auxiliary variables
+
+FMI of the means of the auxiliary variables, comparing the two models **only for variables imputed in both**. The auxiliary variables quickpred dropped at a time point are not imputed in the quickpred models: their missing values stay missing, so they have no FMI and are left out. Variables with no missing data (FMI = 0 in both models) are left out too. Inclusive imputes every auxiliary variable, so every variable shown was imputed in both models, from different predictors. Unlike the outcomes, the auxiliary variables are not attritioned, so their FMI depends only on their own missingness and on how much information their predictors carry.
+
+The PGS deserve a closer look. A PGS is missing for about 30% of families, and almost always all 24 PGS together (the family was not genotyped). In both models the PGS are used as auxiliary variables to impute the outcomes and the other auxiliary variables, but the PGS are not used to impute each other: for the families with missing PGS, the other PGS are missing too, so they would be imputed from each other's imputed values. In the inclusive models each PGS is imputed from 109 predictors (the outcomes and the phenotypic auxiliary variables, no PGS; see `8_rq6_1a_imputation_prepare.R`). In the quickpred models, the other PGS are dropped as predictors by `minpuc = .25`, since they are observed for almost none of the cases where the PGS is missing. The 4 kept PGS (EA and cognition, both twins) are imputed from 10–22 phenotypic predictors only. The PGS convergence plot below compares how stable the PGS chains are in the two models.
+
+```{r fmi-aux-plot}
+#| fig-height: 6
+
+# Variables actually imputed in the quickpred models: method != "" in at least one sex-zygosity group at that time point
+combine_input_qp = readRDS(results_file("8_1_combine_input", tag))
+meth_list_qp     = combine_input_qp$meth_list
+has_missing      = names(which(colSums(is.na(combine_input_qp$original_dataset)) > 0))
+rm(combine_input_qp)
+
+imputed_qp = imap_dfr(set_names(rq1y_twin), function(x, tp) {
+  groups = names(meth_list_qp)[str_starts(names(meth_list_qp), paste0(tp, "\\."))]
+  tibble(timepoint = tp_labels[[tp]],
+         variable  = unique(unlist(lapply(groups, function(g) names(meth_list_qp[[g]])[meth_list_qp[[g]] != ""]))))
+}) %>%
+  filter(!variable %in% rq6y_all, variable %in% has_missing)
+
+fmi_aux = fmi_all %>%
+  filter(!variable %in% rq6y_all) %>%
+  mutate(timepoint = as.character(timepoint)) %>%
+  pivot_wider(names_from = variant, values_from = fmi) %>%
+  semi_join(imputed_qp, by = c("timepoint", "variable")) %>%                    # imputed in the quickpred model at this time point
+  filter(!is.na(Inclusive), !is.na(quickpred)) %>%                              # numeric (FMI defined) in both
+  mutate(timepoint = factor(timepoint, levels = rq1y_twin_labels_clean_extrashort),
+         pgs       = str_detect(variable, "^pgs_"))
+
+testthat::test_that("Auxiliary FMI only for variables imputed in the quickpred model", {
+  testthat::expect_false(any(map2_lgl(as.character(fmi_aux$timepoint), fmi_aux$variable,
+                                      function(tp, v) v %in% aux_selection[[names(tp_labels)[tp_labels == tp]]]$dropped)))
+})
+
+imputed_qp %>%
+  dplyr::count(timepoint, name = "Imputed in quickpred (with missing data)") %>%
+  left_join(fmi_aux %>% mutate(timepoint = as.character(timepoint)) %>% dplyr::count(timepoint, name = "Numeric (shown below)"), by = "timepoint") %>%
+  left_join(tibble(timepoint = tp_labels[names(aux_selection)], `Dropped by quickpred` = sapply(aux_selection, function(x) length(x$dropped))), by = "timepoint") %>%
+  gt() %>%
+  cols_label(timepoint = "Time point") %>%
+  tab_header(title = "Auxiliary variables in the FMI comparison")
+
+ggplot(fmi_aux, aes(x = Inclusive, y = quickpred, colour = pgs)) +
+  geom_abline(linetype = "dashed", colour = "grey40") +
+  geom_point(alpha = .7) +
+  facet_wrap(~ timepoint, nrow = 1) +
+  coord_equal() +
+  scale_colour_manual(values = c("FALSE" = "grey30", "TRUE" = "#7b3294"), labels = c("FALSE" = "Phenotypic", "TRUE" = "PGS"), name = NULL) +
+  labs(x = "FMI, Imputation: Inclusive", y = "FMI, Imputation: quickpred") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+
+save_plot("15_quickpred_fmi_aux", width = 10, height = 4)
+
+fmi_aux %>%
+  mutate(Difference = quickpred - Inclusive) %>%
+  group_by(timepoint) %>%
+  slice_max(abs(Difference), n = 5) %>%
+  ungroup() %>%
+  mutate(label = label_of(variable)) %>%
+  select(timepoint, variable, label, Inclusive, quickpred, Difference) %>%
+  gt(groupname_col = "timepoint", rowname_col = "variable") %>%
+  fmt_number(columns = c(Inclusive, quickpred, Difference), decimals = 3) %>%
+  cols_label(label = "Description", Difference = "quickpred − Inclusive") %>%
+  tab_header(title = "Largest FMI differences for auxiliary variables (top 5 per time point)") %>%
+  tab_style(style = cell_text(size = px(11)), locations = list(cells_body(), cells_stub(), cells_column_labels(), cells_row_groups()))
+```
+
+## Convergence Check
+
+Mean and SD of the imputed outcome values at each of the 75 iterations (`chainMean`, `chainVar` of the mids objects). Convergence is suggested by chains that mix and show no trend after the first few iterations.
+
+```{r convergence-setup}
+
+# Chain means and SDs of `vars`, for every mids object (one per imputation x sex-zygosity group x time point),
+# with the number of imputed cells per variable (used to pool the groups below)
+extract_traces = function(all_imputations, tasks, vars, variant) {
+  map_dfr(tasks$i, function(k) {
+    mids_obj = all_imputations[[k]]
+    v        = intersect(vars, dimnames(mids_obj$chainMean)[[1]])
+    n_iter   = dim(mids_obj$chainMean)[2]
+    tibble(
+      var       = rep(v, times = n_iter),
+      iteration = rep(seq_len(n_iter), each = length(v)),
+      mean      = as.vector(mids_obj$chainMean[v, , 1, drop = FALSE]),           # variables x iterations (m = 1 per mids object)
+      sd        = sqrt(as.vector(mids_obj$chainVar[v, , 1, drop = FALSE])),
+      n_imp     = rep(colSums(mids_obj$where[, v, drop = FALSE]), times = n_iter),
+      task      = k
+    )
+  }) %>%
+    left_join(tasks %>% select(i, timepoint, sexzyg, imputation), by = c("task" = "i")) %>%
+    mutate(
+      twin     = paste("Twin", str_extract(var, "\\d$")),
+      variable = if_else(var %in% rq6y_all, rq6y_labels[match(str_remove(var, "\\d$"), rq6y_prefix)], str_remove(var, "\\d$")),
+      variant  = variant
+    )
+}
+
+trace_vars = c(rq6y_all, pgs_vars1)                                             # outcomes + twin 1 PGS (co-twin PGS are not imputed in MZ groups)
+
+all_imputations = readRDS(results_file("8_1_all_imputations", tag))
+traces_qp       = extract_traces(all_imputations, tasks, trace_vars, "quickpred")
+rm(all_imputations); gc()
+
+tasks_inc       = readRDS(results_file("8_1_tasks")) %>% mutate(i = 1:nrow(.)) %>% filter(timepoint %in% rq1y_twin)
+all_imputations = readRDS(results_file("8_1_all_imputations"))
+traces_inc      = extract_traces(all_imputations, tasks_inc, trace_vars, "Inclusive")
+rm(all_imputations); gc()
+
+testthat::test_that("Chain traces extracted for every task and outcome", {
+  testthat::expect_equal(n_distinct(traces_qp$task),  nrow(tasks))
+  testthat::expect_equal(n_distinct(traces_inc$task), nrow(tasks_inc))
+  for (tr in list(traces_qp, traces_inc)) {
+    o = tr %>% filter(var %in% rq6y_all)
+    testthat::expect_false(anyNA(o$mean[o$n_imp > 0]))
+  }
+})
+
+# Pool the chains of all imputations and sex-zygosity groups at each iteration
+pool_traces = function(tr) {
+  tr %>%
+    filter(n_imp > 0, !is.na(mean)) %>%
+    group_by(variant, timepoint, var, variable, twin, iteration) %>%
+    summarise(
+      Mean = weighted.mean(mean, n_imp),
+      SD   = sqrt(sum(n_imp * (sd^2 + (mean - Mean)^2)) / sum(n_imp)),        # total variance = within + between chains
+      .groups = "drop"
+    ) %>%
+    pivot_longer(c(Mean, SD), names_to = "statistic") %>%
+    mutate(timepoint = factor(tp_labels[timepoint], levels = rq1y_twin_labels_clean_extrashort))
+}
+
+pooled = bind_rows(pool_traces(traces_qp), pool_traces(traces_inc)) %>%
+  mutate(variant = factor(variant, levels = names(variant_colours)))
+
+plot_pooled_outcomes = function(v) {
+  pooled %>%
+    filter(variant == v, var %in% rq6y_all) %>%
+    mutate(variable = factor(variable, levels = rq6y_labels)) %>%
+    ggplot(aes(x = iteration, y = value, colour = timepoint)) +
+    geom_line() +
+    facet_wrap(statistic + twin ~ variable, scales = "free_y", ncol = 4, labeller = labeller(.multi_line = FALSE)) +   # free y-axis in every panel
+    labs(x = "Iteration", y = NULL, colour = "Attrition time point",
+         title = paste0("Imputation: ", v, ". Imputed outcome values, pooled across 250 imputations and sex-zygosity groups")) +
+    theme_bw() +
+    theme(legend.position = "bottom", strip.text = element_text(size = 8), plot.title = element_text(size = 11))
+}
+```
+
+### Pooled across all imputations and sex-zygosity groups
+
+As the `plot()` of the combined mids objects in `8_rq6_3` (`mice::rbind` averages `chainMean` over the combined objects, weighted by their number of imputed cells), but over all 250 imputations. At each iteration, the mean of all imputed values of a variable is the weighted mean of the chain means (weights = number of imputed cells in each sex-zygosity group). The SD is the SD of all imputed values, pooled from the chain means and SDs (unlike `mice::rbind`, which averages the within-chain variances and ignores the differences in means between groups).
+
+#### Outcomes: quickpred
+
+```{r convergence-pooled-qp}
+#| fig-height: 8
+plot_pooled_outcomes("quickpred")
+save_plot("15_quickpred_convergence_pooled", width = 10, height = 8)
+```
+
+#### Outcomes: Inclusive
+
+```{r convergence-pooled-inc}
+#| fig-height: 8
+plot_pooled_outcomes("Inclusive")
+save_plot("15_inclusive_convergence_pooled", width = 10, height = 8)
+```
+
+#### Polygenic scores: Inclusive vs quickpred
+
+Twin 1 PGS, pooled in the same way. **Note:** at every attrition time point, `quickpred` selected only two PGS as auxiliary variables: educational attainment (`pgs_ea`) and cognitive ability (`pgs_cog`), for both twins. The other PGS were dropped from the quickpred models, so they were neither imputed nor used as predictors, and they appear only as inclusive-model lines below. One line per attrition time point. The PGS are not attritioned, so the lines for the same model should overlap if the chains have converged.
+
+```{r convergence-pooled-pgs}
+#| fig-height: 5
+#| fig-width: 14
+
+pooled %>%
+  filter(var %in% pgs_vars1) %>%
+  mutate(variable = factor(variable, levels = str_remove(pgs_vars1, "1$"))) %>%
+  ggplot(aes(x = iteration, y = value, colour = variant, group = interaction(variant, timepoint))) +
+  geom_line(alpha = .8) +
+  facet_grid(statistic ~ variable, scales = "free_y") +
+  scale_colour_manual(values = variant_colours, labels = c("Inclusive" = "Imputation: Inclusive", "quickpred" = "Imputation: quickpred")) +
+  labs(x = "Iteration", y = NULL, colour = NULL,
+       title = "Imputed twin 1 PGS values, pooled across 250 imputations and sex-zygosity groups (one line per attrition time point)") +
+  theme_bw() +
+  theme(legend.position = "bottom", strip.text = element_text(size = 8), plot.title = element_text(size = 11))
+
+save_plot("15_pgs_convergence_pooled", width = 14, height = 5)
+```
+
+### Individual chains: quickpred model only
+
+**These plots show the quickpred imputation model only** (auxiliary variables selected by `mice::quickpred`). Individual chains for the inclusive model are not shown here; its pooled chains are in "Outcomes: Inclusive" above.
+
+First 20 imputations. Each line is one imputation chain in one sex-zygosity group.
+
+```{r convergence-chains-setup}
+plot_traces = function(tp) {
+  traces_qp %>%
+    filter(timepoint == tp, imputation <= 20, var %in% rq6y_all) %>%
+    mutate(variable = factor(variable, levels = rq6y_labels)) %>%
+    pivot_longer(c(mean, sd), names_to = "statistic") %>%
+    mutate(statistic = recode(statistic, mean = "Mean", sd = "SD")) %>%
+    ggplot(aes(x = iteration, y = value, group = interaction(task, twin), colour = sexzyg)) +
+    geom_line(alpha = .3, linewidth = .3) +
+    facet_wrap(statistic ~ variable, scales = "free_y", ncol = 4, labeller = labeller(variable = label_wrap_gen(20))) +
+    labs(x = "Iteration", y = NULL, colour = NULL, title = paste0("Imputation: quickpred. ", tp_labels[tp]),
+         subtitle = "Quickpred model only. First 20 imputations; twin 1 and twin 2 chains shown together") +
+    guides(colour = guide_legend(override.aes = list(alpha = 1, linewidth = 1))) +
+    theme_bw() +
+    theme(legend.position = "bottom", strip.text = element_text(size = 8))
+}
+```
+
+#### Quickpred, timepoint: `r rq1y_twin_labels_clean[1]`
+
+```{r convergence-1}
+#| fig-height: 6
+plot_traces(rq1y_twin[1])
+```
+
+#### Quickpred, timepoint: `r rq1y_twin_labels_clean[2]`
+
+```{r convergence-2}
+#| fig-height: 6
+plot_traces(rq1y_twin[2])
+```
+
+#### Quickpred, timepoint: `r rq1y_twin_labels_clean[3]`
+
+```{r convergence-3}
+#| fig-height: 6
+plot_traces(rq1y_twin[3])
+```

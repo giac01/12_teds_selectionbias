@@ -1,0 +1,468 @@
+---
+title: "S17B Twin correlations: bootstrapped bias due to attrition"
+format:
+  html:
+    embed-resources: true
+    fig-width: 8
+    fig-height: 8
+    code-link: true
+    code-fold: true
+    code-tools: true
+    df-print: paged
+    toc: true
+    grid:
+      body-width: 1100px
+    include-after-body:
+      text: |
+        <script>
+        document.querySelectorAll('a[href]').forEach(function(a){
+          var href = a.getAttribute('href') || '';
+          if (!href.startsWith('#') && !a.getAttribute('target')) {
+            a.setAttribute('target', '_blank');
+          }
+        });
+        </script>
+editor: source
+editor_options:
+  chunk_output_type: console
+---
+
+<!-- Run using docker container: bignardig/tidyverse451:v8 -->
+
+## Description
+
+Response to Reviewer 1 (R1-S2): twin correlations are the basic descriptive statistics of a twin study. Here we test whether attrition biases the MZ and DZ same-sex twin correlations. This analysis was not pre-registered.
+
+**Bias** = twin correlation in the attritioned sub-sample − twin correlation in the original sample.
+
+-   **Toddlerhood (Y2) variables**: the nine twin-level RQ2 measures (maternal education is excluded because it is a family-level variable), in the RQ2 sample, attritioned on **all** participation time points.
+-   **Adolescent variables**: the four RQ3 measures, in the RQ3 sample, attritioned on the time points **after** they were collected (Y18, Y21, Y26 questionnaire, Y26 web tests, genotyped).
+-   Attritioning is at the twin level, so a pair contributes to an attritioned correlation only if **both** twins took part. For the genotyped sub-sample, twins with genotyping status set to missing (non-White or missing ethnicity; `0_load_data.R`) are removed, but they remain in the original sample. Correlations are Pearson correlations on complete pairs. Opposite-sex DZ pairs are excluded.
+-   Results are given with males and females combined (MZ vs DZ same-sex) and split by sex (MZM, DZM, MZF, DZF).
+
+**Inference.** We used the same clustered bootstrap as for the other attrition analyses (`.boot_compare_df()`), with 10,000 resamples of families drawn with replacement. Each resample computes both the original and the attritioned correlation on the same families, so the overlap between the two samples is kept. Estimates are bootstrap means with 95% percentile intervals. *p* values come from the probability of direction, and Bonferroni–Holm correction is applied within each variable set × attrition time point × grouping (combined sex or by sex). Bootstrapping is run in `17_twincor_B_run_bootstrap.R`. Descriptive results, including the number of pairs, are in `17_twincor_A_descriptives.qmd`.
+
+## Load Results
+
+```{r}
+#| label: load
+#| output: false
+
+source("0_load_data.R")
+
+bootstrap_summary = readRDS(file.path("results", "17_twincor_B_bootstrap_summary.Rds"))
+
+## Labels
+var_labels = c(
+  setNames(rq6y_labels, rq6y),
+  setNames(rq2y_labels_short, rq2y)
+)
+
+tp_labels = setNames(rq1y_twin_labels_clean, rq1y_twin1)
+
+set_labels = c("Adolescent" = "Adolescent (Y12/Y16)", "Y2" = "Toddlerhood (Y2)")
+
+res = bootstrap_summary %>%
+  group_by(variable_set, sample, grouping) %>%
+  mutate(diff_pval_adj = stats::p.adjust(diff_pval, method = "holm")) %>%
+  ungroup() %>%
+  mutate(
+    set_label = factor(set_labels[variable_set], levels = set_labels),
+    label     = factor(var_labels[variable], levels = unique(var_labels[c(rq6y, rq2y)])),
+    tp_label  = factor(tp_labels[sample], levels = rq1y_twin_labels_clean),
+    group     = factor(group, levels = c("MZ", "DZ same sex", "MZ male", "DZ male", "MZ female", "DZ female")),
+    sig_unadj = diff_pval < .05,
+    sig_holm  = diff_pval_adj < .05
+  )
+
+```
+
+```{r}
+#| label: checks
+
+## Every quantity should have 10,000 bootstrap draws (no NA resamples)
+stopifnot(all(res$diff_n_boot == 10000))
+
+## Bootstrap mean vs observed (full-sample) bias: should be close
+summary(res$diff_est - res$diff_obs)
+
+```
+
+## Summary
+
+### Overall summary (reported in the manuscript)
+
+Pooled across both variable sets (toddlerhood and adolescent) and all attrition time points. |Δ*r*| is the absolute bootstrap-mean bias (attritioned *r* − original *r*).
+
+```{r}
+#| label: tbl-overall-summary
+
+res %>%
+  mutate(grouping = factor(grouping, levels = c("Combined sex", "By sex"))) %>%
+  group_by(Grouping = grouping) %>%
+  summarise(
+    `N comparisons`           = dplyr::n(),
+    `Mean |Δr|`               = sprintf("%.3f", mean(abs(diff_est))),
+    `90th percentile |Δr|`    = sprintf("%.3f", stats::quantile(abs(diff_est), 0.9)),
+    `% |Δr| < .05`            = sprintf("%.1f%%", 100 * mean(abs(diff_est) < .05)),
+    `Max |Δr|`                = sprintf("%.3f", max(abs(diff_est))),
+    `N p < .05 (unadj.)`      = sum(sig_unadj),
+    `N p < .05 (Holm)`        = sum(sig_holm),
+    `Max |Δr| (Holm sig.)`    = ifelse(any(sig_holm), sprintf("%.3f", max(abs(diff_est[sig_holm]))), "–"),
+    .groups = "drop"
+  ) %>%
+  knitr::kable(format = "html", align = "lrrrrrrrr") %>%
+  kableExtra::kable_styling(bootstrap_options = c("striped", "condensed"), font_size = 12, full_width = FALSE)
+
+```
+
+### By attrition time point
+
+Number of bias estimates significant before and after Holm correction, for each attrition time point.
+
+```{r}
+#| label: tbl-summary
+
+res %>%
+  group_by(`Variable set` = set_label, Grouping = grouping, `Attrition time point` = tp_label) %>%
+  summarise(
+    `N tests`             = dplyr::n(),
+    `Mean |bias|`         = round(mean(abs(diff_est)), 3),
+    `Max |bias|`          = round(max(abs(diff_est)), 3),
+    `p < .05 (unadj.)`    = sum(sig_unadj),
+    `p < .05 (Holm)`      = sum(sig_holm),
+    .groups = "drop"
+  ) %>%
+  arrange(`Variable set`, desc(Grouping), `Attrition time point`) %>%
+  knitr::kable(format = "html") %>%
+  kableExtra::kable_styling(bootstrap_options = c("striped", "condensed"), font_size = 12) %>%
+  kableExtra::collapse_rows(columns = 1:2, valign = "top")
+
+```
+
+## Plots
+
+Lines join the variables within each attrition time point as a visual aid; the x-axis is not continuous. **Filled points**: bias significant after Holm correction (*p*~Holm~ \< .05). **Open points**: not significant. The genotyped sample is drawn as a grey dashed line because it is not a wave of data collection.
+
+```{r}
+#| label: plot-functions
+
+## Fixed colour per time point (same as 17_twincor_A_descriptives.qmd):
+## waves = viridis without the light yellow end; genotyped = grey, dashed.
+wave_labels = rq1y_twin_labels_clean[rq1y_twin1 != "hasgeno1"]
+tp_colours  = c(
+  setNames(viridisLite::viridis(length(wave_labels), begin = 0, end = 0.78, direction = -1), wave_labels),
+  "Genotyped" = "grey45"
+)
+## Fillable shapes, so that fill can mark significance
+tp_shapes = setNames(c(21, 24, 22, 23, 21, 24, 22, 23, 25), names(tp_colours))
+tp_lines  = setNames(c(rep("solid", length(wave_labels)), "22"), names(tp_colours))
+
+plot_bias_sig = function(data, group_levels) {
+
+  plot_df = data %>%
+    dplyr::filter(group %in% group_levels) %>%
+    mutate(
+      group    = factor(as.character(group), levels = group_levels),
+      tp_label = factor(as.character(tp_label), levels = names(tp_colours)),
+      label    = factor(stringr::str_wrap(as.character(label), 12),
+                        levels = stringr::str_wrap(levels(label), 12)),
+      fill_col = ifelse(sig_holm, tp_colours[as.character(tp_label)], "white")
+    )
+
+  ggplot(plot_df, aes(x = label, y = diff_est, colour = tp_label, shape = tp_label, linetype = tp_label, group = tp_label)) +
+    geom_hline(yintercept = 0, colour = "grey30", linewidth = 0.4) +
+    geom_line(linewidth = 0.5, alpha = 0.8) +
+    geom_point(aes(fill = fill_col), size = 2.4, stroke = 0.9) +
+    facet_grid(group ~ set_label, scales = "free_x", space = "free_x") +
+    scale_fill_identity() +
+    scale_colour_manual(values = tp_colours, drop = TRUE, name = "Attrition time point") +
+    scale_shape_manual(values = tp_shapes, drop = TRUE, name = "Attrition time point") +
+    scale_linetype_manual(values = tp_lines, drop = TRUE, name = "Attrition time point") +
+    scale_y_continuous(labels = function(x) ifelse(abs(x) < 1e-9, "0.00", sprintf("%+.2f", x))) +
+    labs(
+      x       = NULL,
+      y       = "Bias in twin correlation\n(attritioned r − original r)",
+      caption = "Filled points: p(Holm) < .05; open points: not significant. Bootstrap means of 10,000 clustered (family) resamples."
+    ) +
+    theme_minimal(base_size = 11) +
+    theme(
+      panel.grid.major.x    = element_blank(),
+      panel.grid.minor      = element_blank(),
+      panel.border          = element_rect(fill = NA, colour = "grey85"),
+      strip.text            = element_text(face = "bold"),
+      legend.position       = "bottom",
+      legend.title.position = "top",
+      legend.title          = element_text(hjust = 0.5),
+      plot.caption          = element_text(hjust = 0, colour = "grey30")
+    ) +
+    guides(
+      colour   = guide_legend(nrow = 2),
+      shape    = guide_legend(nrow = 2, override.aes = list(fill = unname(tp_colours))),
+      linetype = guide_legend(nrow = 2)
+    )
+}
+
+```
+
+### Males and females combined
+
+```{r}
+#| label: fig-bias-combined
+#| fig-width: 13
+#| fig-height: 7.5
+
+p_combined = plot_bias_sig(
+  res %>% dplyr::filter(grouping == "Combined sex"),
+  group_levels = c("MZ", "DZ same sex")
+)
+
+p_combined
+
+ggsave(file.path("plots", "pngs", "17_twincor_B_bias_combined.png"), p_combined, width = 13, height = 7.5, dpi = 300, bg = "white")
+
+```
+
+### Split by sex
+
+```{r}
+#| label: fig-bias-by-sex
+#| fig-width: 13
+#| fig-height: 11.5
+
+p_by_sex = plot_bias_sig(
+  res %>% dplyr::filter(grouping == "By sex"),
+  group_levels = c("MZ male", "DZ male", "MZ female", "DZ female")
+)
+
+p_by_sex
+
+ggsave(file.path("plots", "pngs", "17_twincor_B_bias_by_sex.png"), p_by_sex, width = 13, height = 11.5, dpi = 300, bg = "white")
+
+```
+
+## Change in MZ and DZ twin correlations after attritioning {#twin-correlation-change}
+
+These plots show whether attrition changed the twin correlations (the correlation between co-twins' scores) for monozygotic (MZ) and same-sex dizygotic (DZ) twin pairs. For each variable, we compared the twin correlation in the **original sample** (all pairs with data on that variable) with the twin correlation in an **attritioned sample**, i.e., keeping only the pairs in which both twins also took part at a later time point (e.g., the Year 26 web tests). Each point shows the difference:
+
+<p style="text-align:center;"><b>Twin correlation<sub>attritioned</sub> − Twin correlation<sub>original</sub></b></p>
+
+A positive value means co-twins were more similar among those who stayed in the study than in the original sample; a value near zero means attrition left the twin correlation unchanged.
+
+-   **Left panels**: the four adolescent (Year 12/16) measures, attritioned on the time points after they were collected (Year 18 onwards) and on genotyping. **Right panels**: the nine twin-level toddlerhood (Year 2) measures, attritioned on every later time point.
+-   **Points and bars**: bootstrap means and 95% percentile confidence intervals from 10,000 resamples of families. Within each variable, attrition time points are ordered from earliest (left) to latest (right); faint vertical lines separate the variables.
+-   **Filled points**: change significant after Bonferroni-Holm correction (*p*~Holm~ \< .05, corrected within each variable set, attrition time point and grouping). **Open points**: not significant.
+-   The first plot pools males and females (MZ vs DZ same-sex pairs); the second shows the four sex × zygosity groups separately. Opposite-sex DZ pairs are excluded.
+
+```{r}
+#| label: plot-ci-function
+
+plot_bias_ci = function(data, group_levels, title = NULL, subtitle = NULL) {
+
+  plot_df = data %>%
+    dplyr::filter(group %in% group_levels) %>%
+    mutate(
+      group    = factor(as.character(group), levels = group_levels),
+      tp_label = factor(as.character(tp_label), levels = names(tp_colours)),
+      label    = factor(stringr::str_wrap(as.character(label), 12),
+                        levels = stringr::str_wrap(levels(label), 12)),
+      fill_col = ifelse(sig_holm, tp_colours[as.character(tp_label)], "white")
+    )
+
+  ## Separators between variables (per variable-set panel)
+  separators = plot_df %>%
+    distinct(set_label, label) %>%
+    group_by(set_label) %>%
+    summarise(n_vars = dplyr::n_distinct(label), .groups = "drop") %>%
+    dplyr::filter(n_vars > 1) %>%
+    tidyr::uncount(n_vars - 1, .id = "k") %>%
+    mutate(xintercept = k + 0.5)
+
+  dodge = position_dodge(width = 0.85)
+
+  ggplot(plot_df, aes(x = label, y = diff_est, colour = tp_label, shape = tp_label, group = tp_label)) +
+    geom_vline(data = separators, aes(xintercept = xintercept), colour = "grey88", linewidth = 0.4, inherit.aes = FALSE) +
+    geom_hline(yintercept = 0, colour = "grey30", linewidth = 0.4) +
+    geom_linerange(aes(ymin = diff_ci_low, ymax = diff_ci_high), position = dodge, linewidth = 0.55) +
+    geom_point(aes(fill = fill_col), position = dodge, size = 1.9, stroke = 0.8) +
+    facet_grid(group ~ set_label, scales = "free_x", space = "free_x") +
+    scale_fill_identity() +
+    scale_colour_manual(values = tp_colours, drop = TRUE, name = "Attrition time point") +
+    scale_shape_manual(values = tp_shapes, drop = TRUE, name = "Attrition time point") +
+    scale_y_continuous(labels = function(x) ifelse(abs(x) < 1e-9, "0.00", sprintf("%+.2f", x))) +
+    labs(
+      title    = title,
+      subtitle = subtitle,
+      x        = NULL,
+      y        = "Twin correlation (attritioned) −\nTwin correlation (original), 95% CI",
+      caption = "Filled points: p(Holm) < .05; open points: not significant. Bootstrap means and 95% percentile intervals of 10,000 clustered (family) resamples.\nWithin each variable, time points run from earliest (left) to latest (right)."
+    ) +
+    theme_minimal(base_size = 11) +
+    theme(
+      panel.grid.major.x    = element_blank(),
+      panel.grid.minor      = element_blank(),
+      panel.border          = element_rect(fill = NA, colour = "grey85"),
+      strip.text            = element_text(face = "bold"),
+      legend.position       = "bottom",
+      legend.title.position = "top",
+      legend.title          = element_text(hjust = 0.5),
+      plot.title            = element_text(face = "bold", size = 14),
+      plot.subtitle         = element_text(colour = "grey25"),
+      plot.caption          = element_text(hjust = 0, colour = "grey30")
+    ) +
+    guides(
+      colour = guide_legend(nrow = 2),
+      shape  = guide_legend(nrow = 2, override.aes = list(fill = unname(tp_colours)))
+    )
+}
+
+```
+
+### Males and females combined
+
+```{r}
+#| label: fig-bias-ci-combined
+#| fig-width: 14
+#| fig-height: 8.5
+
+p_ci_combined = plot_bias_ci(
+  res %>% dplyr::filter(grouping == "Combined sex"),
+  group_levels = c("MZ", "DZ same sex"),
+  title        = "Change in twin correlations after attritioning: males and females combined",
+  subtitle     = "Twin correlation (attritioned) − Twin correlation (original), for MZ and same-sex DZ pairs"
+)
+
+p_ci_combined
+
+ggsave(file.path("plots", "pngs", "17_twincor_B_bias_ci_combined.png"), p_ci_combined, width = 14, height = 8.5, dpi = 300, bg = "white")
+
+```
+
+### Split by sex
+
+```{r}
+#| label: fig-bias-ci-by-sex
+#| fig-width: 14
+#| fig-height: 13.5
+
+p_ci_by_sex = plot_bias_ci(
+  res %>% dplyr::filter(grouping == "By sex"),
+  group_levels = c("MZ male", "DZ male", "MZ female", "DZ female"),
+  title        = "Change in twin correlations after attritioning: males and females separately",
+  subtitle     = "Twin correlation (attritioned) − Twin correlation (original), for MZ and DZ male and female pairs"
+)
+
+p_ci_by_sex
+
+ggsave(file.path("plots", "pngs", "17_twincor_B_bias_ci_by_sex.png"), p_ci_by_sex, width = 14, height = 13.5, dpi = 300, bg = "white")
+
+```
+
+## Tables
+
+Each cell: bias \[95% CI\]. **Bold**: *p*~Holm~ \< .05; *italic*: *p* \< .05 before correction only. The "Original r" column gives the original-sample twin correlation (bootstrap mean \[95% CI\]).
+
+```{r}
+#| label: table-function
+
+bias_table = function(data) {
+
+  original = data %>%
+    distinct(label, group, r_orig_est, r_orig_ci_low, r_orig_ci_high) %>%
+    mutate(`Original r` = sprintf("%.2f [%.2f, %.2f]", r_orig_est, r_orig_ci_low, r_orig_ci_high)) %>%
+    select(label, group, `Original r`)
+
+  data %>%
+    mutate(
+      cell = sprintf("%+.3f [%+.3f, %+.3f]", diff_est, diff_ci_low, diff_ci_high),
+      cell = case_when(
+        sig_holm  ~ paste0("<b>", cell, "</b>"),
+        sig_unadj ~ paste0("<i>", cell, "</i>"),
+        TRUE      ~ cell
+      )
+    ) %>%
+    arrange(label, group, tp_label) %>%
+    select(label, group, tp_label, cell) %>%
+    tidyr::pivot_wider(names_from = tp_label, values_from = cell) %>%
+    left_join(original, by = c("label", "group")) %>%
+    relocate(`Original r`, .after = group) %>%
+    rename(Variable = label, Group = group) %>%
+    knitr::kable(format = "html", escape = FALSE, align = "l") %>%
+    kableExtra::kable_styling(bootstrap_options = c("striped", "condensed"), font_size = 11) %>%
+    kableExtra::collapse_rows(columns = 1, valign = "top")
+}
+
+```
+
+### Adolescent variables
+
+::: panel-tabset
+#### Combined sex
+
+```{r}
+#| label: tbl-ad-combined
+bias_table(res %>% dplyr::filter(variable_set == "Adolescent", grouping == "Combined sex"))
+```
+
+#### By sex
+
+```{r}
+#| label: tbl-ad-by-sex
+bias_table(res %>% dplyr::filter(variable_set == "Adolescent", grouping == "By sex"))
+```
+:::
+
+### Toddlerhood (Y2) variables
+
+::: panel-tabset
+#### Combined sex
+
+```{r}
+#| label: tbl-y2-combined
+bias_table(res %>% dplyr::filter(variable_set == "Y2", grouping == "Combined sex"))
+```
+
+#### By sex
+
+```{r}
+#| label: tbl-y2-by-sex
+bias_table(res %>% dplyr::filter(variable_set == "Y2", grouping == "By sex"))
+```
+:::
+
+### Full results
+
+::: {.callout-note collapse="true"}
+## All estimates (bias, original and attritioned r, p values, pair counts)
+
+```{r}
+#| label: full-table
+
+res %>%
+  arrange(set_label, desc(grouping), label, group, tp_label) %>%
+  transmute(
+    Set              = set_label,
+    Grouping         = grouping,
+    Variable         = label,
+    Group            = group,
+    `Time point`     = tp_label,
+    `r original`     = round(r_orig_est, 3),
+    `r attritioned`  = round(r_attr_est, 3),
+    Bias             = round(diff_est, 3),
+    `CI low`         = round(diff_ci_low, 3),
+    `CI high`        = round(diff_ci_high, 3),
+    p                = signif(diff_pval, 3),
+    `p (Holm)`       = signif(diff_pval_adj, 3),
+    `n pairs orig.`  = n_orig,
+    `n pairs attr.`  = n_attr
+  )
+
+```
+:::
+
+## Session Info
+
+```{r}
+#| label: session-info
+sessionInfo()
+```

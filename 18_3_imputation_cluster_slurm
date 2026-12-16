@@ -1,0 +1,99 @@
+#!/bin/bash -l
+#!
+#! SLURM ARRAY job script for King's College London CREATE HPC cluster
+#! Docs: https://docs.er.kcl.ac.uk/CREATE/running_jobs/
+#!
+#! 18_ analyses: multiple imputation of Y12 cognitive ability and the EA4 PGS after
+#! attrition on the Y26 web test (see 18_0_setup.R, 18_2_imputation_prepare.R).
+#! Runs 18_3_imputation_cluster_task.R; each array task runs ONE imputation (all 5
+#! sex-zygosity groups; task id = imputation number, 1-250).
+#!   input   results/18_2_cluster_input.Rds
+#!   output  results/18_3_cluster/imputation_<k>.Rds
+#!
+#! WORKFLOW --------------------------------------------------------------------
+#!
+#! 1. LOCAL: prepare the input (project folder):
+#!
+#!      docker run --rm -v /home/giaco:/home/rstudio -w /home/rstudio/Dropbox/Work/projects/12_teds_selectionbias \
+#!        -u 1000:1000 bignardig/tidyverse451:v8 Rscript 18_2_imputation_prepare.R
+#!
+#!    NB: the input file holds individual-level TEDS data - delete it from the
+#!    cluster once the outputs are copied back (step 5).
+#!
+#! 2. LOCAL: copy this script, the task script and the input file to the cluster
+#!    (the .sif is already there from the main RQ6 run):
+#!
+#!      rsync -av 18_3_imputation_cluster_slurm 18_3_imputation_cluster_task.R \
+#!        k2583181@hpc.create.kcl.ac.uk:/users/k2583181/12_teds_selectionbias/
+#!      rsync -av results/18_2_cluster_input.Rds \
+#!        k2583181@hpc.create.kcl.ac.uk:/users/k2583181/12_teds_selectionbias/results/
+#!
+#! 3. CLUSTER: pilot task, check run time and memory, then the rest:
+#!
+#!      cd /users/k2583181/12_teds_selectionbias
+#!      mkdir -p logs
+#!      sbatch --array=1 18_3_imputation_cluster_slurm
+#!      seff <jobid>
+#!      sbatch --array=2-250 18_3_imputation_cluster_slurm
+#!      ls results/18_3_cluster | wc -l     # progress (target: 250)
+#!
+#!    Tasks skip imputations whose output already exists, so failed tasks can be
+#!    resubmitted, e.g. sbatch --array=17,52 18_3_imputation_cluster_slurm
+#!
+#! 4. LOCAL: copy the outputs back, combine, bootstrap:
+#!
+#!      rsync -av k2583181@hpc.create.kcl.ac.uk:/users/k2583181/12_teds_selectionbias/results/18_3_cluster/ \
+#!        results/18_3_cluster/
+#!      docker run --rm -v /home/giaco:/home/rstudio -w /home/rstudio/Dropbox/Work/projects/12_teds_selectionbias \
+#!        -u 1000:1000 bignardig/tidyverse451:v8 Rscript 18_4_imputation_combine.R
+#!      (then 18_5_imputation_bootstrap.R; see its header)
+#!
+#! 5. CLUSTER: delete the TEDS data once the outputs are safely copied back:
+#!
+#!      rm /users/k2583181/12_teds_selectionbias/results/18_2_cluster_input.Rds
+#!      rm -r /users/k2583181/12_teds_selectionbias/results/18_3_cluster
+#!
+#! -----------------------------------------------------------------------------
+
+#SBATCH --job-name=teds_18_imp
+#SBATCH --partition=cpu
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=1
+#! Local test: ~1 s per iteration for all 5 groups, so ~1-3 min per task at 75 iterations.
+#! 30 min leaves a large margin; check the pilot with seff.
+#SBATCH --mem=2G
+#SBATCH --time=0:30:00
+#SBATCH --array=1-250
+#! Array jobs with BEGIN/END mail-type would send far too many emails - FAIL only:
+#SBATCH --mail-type=FAIL
+#SBATCH --mail-user=k2583181@kcl.ac.uk
+#SBATCH --output=logs/teds_18_imp_%A_%a.out
+
+export OMP_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=1
+export MKL_NUM_THREADS=1
+export VECLIB_MAXIMUM_THREADS=1
+
+#! One array task = one imputation
+export IMPUTATION_K=$SLURM_ARRAY_TASK_ID
+export IMPUTATION_TAG=""
+
+#! Path to the singularity image (lives alongside this script):
+SIF="$SLURM_SUBMIT_DIR/tidyverse451_v8.sif"
+
+#! sbatch's default working directory is the one it was submitted from:
+workdir="$SLURM_SUBMIT_DIR"
+cd "$workdir" || exit 1
+
+echo -e "JobID: $SLURM_JOB_ID (array task $SLURM_ARRAY_TASK_ID of $SLURM_ARRAY_TASK_COUNT)\n======"
+echo "Time: $(date)"
+echo "Running on node: $(hostname)"
+echo "Working directory: $(pwd)"
+echo "IMPUTATION_K: $IMPUTATION_K  IMPUTATION_TAG: $IMPUTATION_TAG"
+
+echo -e "\nExecuting command:\n==================\nsingularity exec $SIF Rscript 18_3_imputation_cluster_task.R\n"
+
+singularity exec "$SIF" Rscript 18_3_imputation_cluster_task.R
+
+echo "Finished: $(date)"

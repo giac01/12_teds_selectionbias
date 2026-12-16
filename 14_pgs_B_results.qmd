@@ -1,0 +1,860 @@
+---
+title: "S14B PGS: effect of attrition on polygenic score means, variances and correlations"
+format:
+  html:
+    embed-resources: true
+    fig-width: 8
+    fig-height: 8
+    code-link: true
+    code-fold: true
+    code-tools: true
+    df-print: paged
+    toc: true
+    grid:
+      body-width: 900px
+    include-after-body:
+      text: |
+        <script>
+        document.querySelectorAll('a[href]').forEach(function(a){
+          var href = a.getAttribute('href') || '';
+          if (!href.startsWith('#') && !a.getAttribute('target')) {
+            a.setAttribute('target', '_blank');
+          }
+        });
+        </script>
+editor: source
+editor_options:
+  chunk_output_type: console
+---
+
+## Description
+
+In this (non-preregistered) analysis, added in response to reviewer comments, we test whether attrition changes the means, variances and intercorrelations of 12 polygenic scores (PGS), and their correlations with the four adolescent outcomes from research question 3 (Year 12 depression, Year 12 externalising, Year 12 cognitive ability and GCSE grades).
+
+Results come from `14_pgs_B_run_bootstrap_attrition.R` (clustered bootstrap, 10 000 resamples). See `PGS_ANALYSIS_NOTES.txt` for the decisions behind the analysis.
+
+### Original sample
+
+The original sample is the **full research question 3 sample, including twins of all ethnic origins** (same exclusions as research question 3: families missing more than 7 baseline variables, families with only one twin, and families with no data on any of the four outcomes). Genotyped families with no outcome data, which research question 3 excludes, are added back so that all genotyped twins contribute to the PGS statistics. These families have no outcome data, so they do not affect any outcome statistic.
+
+| | Twins in the original sample | Used for |
+|---|---|---|
+| Twins with data on at least one outcome (all ethnic origins) | 15 272 | Outcome means, variances and outcome-outcome correlations (same as research question 3) |
+| Twins with PGS (genotyped, White ethnic origin only) | 12 912 | PGS means, variances, PGS-PGS and PGS-outcome correlations |
+
+PGS are only available for genotyped twins of White ethnic origin: TEDS genotyping was restricted to twins of White ethnic origin, and PGS were computed only for this group. PGS statistics are therefore always computed in the genotyped sample, while outcome statistics use the full sample. PGS were residualised on the first 10 genetic principal components and standardised in the genotyped sample.
+
+### Attrition time points
+
+Attritioned samples were created by setting PGS and outcomes to missing for twins who did not take part at a given time point: Year 18, Year 21, Year 26 (questionnaire), Year 26 (web test), and genotyping.
+
+**Genotyping time point.** This compares the **genotyped twins (all of White ethnic origin) with the full original sample, which includes twins of all ethnic origins**. Twins without PGS are removed, i.e. twins who were not genotyped *and* all twins not of White ethnic origin. The comparison therefore shows how the sample available for genetic analyses differs from the full cohort, combining selection into the genotyping study with the restriction to White ethnic origin. It is not a comparison of genotyped and non-genotyped twins of White ethnic origin only.
+
+Attritioning on genotyping removes only twins without PGS, so it cannot change any PGS statistic. At this time point, changes in PGS means and variances, and in correlations involving a PGS, are not applicable (shown as NA, and grey in the heatmaps); only the outcome statistics are compared.
+
+::: {.callout-note}
+## Difference from research questions 2 and 3
+
+The genotyping time point is defined differently here than in the existing research question 2 and 3 scripts (`2_rq2_1_run_bootstrapping.R`, `6_rq6_1_run_bootstrap_attritioning.R`). Those scripts attrition on `hasgeno1`, which is NA (not 0) for twins not of White ethnic origin, so these twins are never removed and stay in both the original and attritioned samples. Here, all twins without PGS, including all twins not of White ethnic origin, are removed at the genotyping time point.
+:::
+
+## Load Data
+
+```{r}
+#| label: load-data
+#| output: false
+
+source("14_pgs_0_prepare.R")
+
+b_results    = readRDS(file.path("results", "14_pgs_B_comparisons.Rds"))
+sample_sizes = readRDS(file.path("results", "14_pgs_B_sample_sizes.Rds"))
+
+waves        = c("rcqdata1", "u1cdata1", "zmhdata1", "zcdata1", "hasgeno1")
+waves_labels = rq1y_twin_labels_clean_extrashort[match(waves, rq1y_twin1)]
+
+## Labels for every variable in the analysis
+var_labels = c(
+  setNames(paste0(pgs_lookup$label, " PGS"), pgs_vars1),
+  setNames(paste0(pgs_lookup$label, " PGS"), pgsc_vars1),
+  setNames(rq6y_labels, rq6y)
+)
+
+## Display order used in every plot and table (and Fig 3c/3d of the manuscript):
+## outcomes first (Y12 depression second), then PGS in clustered order (see PGS ordering
+## section) with the mostly non-significant Autism and Anxiety PGS moved to the end, so in
+## the circular heatmaps their near-empty segments sit just left of 12 o'clock, where the
+## time-point labels are drawn (as in 3a/3b)
+outcome_order     = c("Y12: Externalising (SDQ)", "Y12: Depression (MFQ)", "Y12: Cognitive ability", "Y16: GCSE grade")
+pgs_display_order = c(setdiff(pgs_order, c("Autism", "Anxiety")), "Autism", "Anxiety")
+variable_order    = c(outcome_order, paste0(pgs_display_order, " PGS"))
+
+stopifnot(setequal(outcome_order, rq6y_labels), setequal(variable_order, var_labels[c(rq6y, pgs_vars1)]))
+
+```
+
+### Focal variables and attrition time points
+
+```{r}
+#| label: focal-variables-tables
+
+pgs_lookup %>%
+  select(`TEDS variable` = raw, Label = label) %>%
+  knitr::kable(caption = "Polygenic scores")
+
+cbind(rq6y, rq6y_labels) %>%
+  knitr::kable(caption = "Adolescent outcomes")
+
+cbind(waves, waves_labels) %>%
+  knitr::kable(caption = "Attrition time points")
+
+```
+
+### PGS ordering
+
+In all plots and tables, outcomes come first, followed by the PGS ordered by hierarchical clustering of their correlations (average linkage, distance = 1 − r, one twin per MZ pair), so that more strongly correlated PGS appear together; the exceptions are the Autism and Anxiety PGS, which showed few or no significant differences and are placed last. The Anxiety PGS was reverse-scored before analysis, as supplied it correlated negatively with the MDD and Neuroticism PGS (see `14_pgs_0_prepare.R`).
+
+```{r}
+#| label: pgs-dendrogram
+#| fig-width: 7
+#| fig-height: 4
+
+plot(pgs_hclust, main = "", xlab = "", sub = "", ylab = "Distance (1 − r)", hang = -1, cex = 0.8)
+
+```
+
+```{r}
+#| label: pgs-correlations-clustered
+#| fig-width: 7
+#| fig-height: 6
+
+pgs_cor %>%
+  as.data.frame() %>%
+  rownames_to_column("pgs_1") %>%
+  pivot_longer(-pgs_1, names_to = "pgs_2", values_to = "r") %>%
+  mutate(
+    pgs_1 = factor(pgs_1, levels = pgs_display_order),
+    pgs_2 = factor(pgs_2, levels = rev(pgs_display_order))
+  ) %>%
+  ggplot(aes(x = pgs_1, y = pgs_2, fill = r)) +
+  geom_tile(colour = "white") +
+  geom_text(aes(label = gsub("^(-?)0\\.", "\\1.", sprintf("%.2f", r))), size = 2.8) +
+  scale_fill_gradient2(low = "#2166ac", mid = "white", high = "#d73027", midpoint = 0, limits = c(-1, 1)) +
+  labs(x = NULL, y = NULL, fill = "r") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), panel.grid = element_blank())
+
+save_plot("14_pgs_B_pgs_correlations_clustered", width = 7, height = 6)
+
+```
+
+### Sample sizes
+
+Number of twins with data on each adolescent outcome and with PGS, in the original sample and in each attritioned sample (percentage of the original sample in brackets). All 12 PGS are available for the same twins, so they are shown as a single row.
+
+```{r}
+#| label: sample-sizes
+
+## Per-variable sample sizes, recomputed from the original dataset saved by
+## 14_pgs_B_run_bootstrap_attrition.R, using the same attritioning rule: a
+## twin's data are removed only if the participation indicator is 0 (NA is kept)
+participation = df %>%
+  select(randomfamid, twin, all_of(setdiff(waves, "hasgeno1")))
+
+ss_data = b_results$original_dataset %>%
+  left_join(participation, by = c("randomfamid", "twin")) %>%
+  mutate(hasgeno1 = as.integer(!is.na(pgs_ea1)))                                # as in the bootstrap script: Genotyped = has PGS
+
+testthat::test_that("Participation join keeps one row per twin and all PGS are available for the same twins", {
+  testthat::expect_equal(nrow(ss_data), nrow(b_results$original_dataset))
+  testthat::expect_true(all(rowSums(!is.na(ss_data[pgs_vars1])) %in% c(0, length(pgs_vars1))))
+})
+
+ss_long = ss_data %>%
+  mutate(pgs_any = pgs_ea1) %>%
+  select(all_of(c(rq6y, "pgs_any", waves))) %>%
+  pivot_longer(all_of(c(rq6y, "pgs_any")), names_to = "variable", values_to = "score") %>%
+  filter(!is.na(score))
+
+sample_sizes_var = bind_rows(
+  ss_long %>% count(variable) %>% mutate(timepoint = "Original"),
+  lapply(seq_along(waves), function(w) {
+    ss_long %>%
+      filter(!(as.numeric(.data[[waves[w]]]) %in% 0)) %>%
+      count(variable) %>%
+      mutate(timepoint = waves_labels[w])
+  })
+) %>%
+  group_by(variable) %>%
+  mutate(percent = 100 * n / n[timepoint == "Original"]) %>%
+  ungroup()
+
+## Check against the totals saved by the bootstrap script
+testthat::test_that("PGS sample sizes match 14_pgs_B_sample_sizes.Rds", {
+  pgs_n = sample_sizes_var %>% filter(variable == "pgs_any", timepoint != "Original")
+  testthat::expect_equal(pgs_n$n[match(sample_sizes$participation_label, pgs_n$timepoint)], sample_sizes$n_twins_attritioned)
+})
+
+sample_sizes_var %>%
+  mutate(
+    variable  = ifelse(variable == "pgs_any", "PGS (all 12)", rq6y_labels[match(variable, rq6y)]),
+    variable  = factor(variable, levels = c(outcome_order, "PGS (all 12)")),
+    timepoint = factor(timepoint, levels = c("Original", waves_labels)),
+    n_pct     = ifelse(timepoint == "Original",
+                       format(n, big.mark = ","),
+                       paste0(format(n, big.mark = ","), " (", sprintf("%.1f%%", percent), ")"))
+  ) %>%
+  arrange(variable, timepoint) %>%
+  select(variable, timepoint, n_pct) %>%
+  pivot_wider(names_from = timepoint, values_from = n_pct) %>%
+  gt() %>%
+  cols_label(variable = "Variable") %>%
+  tab_spanner(label = "Sample size (% of original) by attrition time point", columns = -c(variable, Original)) %>%
+  tab_footnote(
+    footnote = "Original = full sample before attritioning (outcomes: all ethnic origins; PGS: genotyped twins of White ethnic origin). Other columns show sample sizes after removing twins who did not take part at that time point. Attritioning on genotyping removes only twins without PGS, so PGS sample sizes are unchanged at that time point.",
+    placement = "right"
+  )
+
+```
+
+## Data Processing
+
+### Transform raw results to data frames
+
+`compare_df()` returns unnamed results in the order of the variables passed to it. Correlation differences are the lower triangle of the correlation matrix in column-major order, which `which(lower.tri(m), arr.ind = TRUE)` reproduces.
+
+```{r}
+#| label: transform-results
+
+tidy_comparison = function(comparison, vars, set, wave) {
+
+  s = comparison$bootstrap_summary
+
+  univariate = bind_rows(lapply(c("md", "smd", "var"), function(stat)
+    bind_rows(s[[stat]]) %>%
+      mutate(stat = stat, variable = vars)
+  ))
+
+  m   = matrix(NA, length(vars), length(vars))
+  idx = which(lower.tri(m), arr.ind = TRUE)
+
+  correlations = bind_rows(s$cor_resid) %>%
+    mutate(
+      stat       = "cor_resid",
+      variable   = vars[idx[, 1]],
+      variable_2 = vars[idx[, 2]]
+    )
+
+  srmr = bind_rows(s$srmr) %>%
+    mutate(stat = "srmr", variable = "all")
+
+  bind_rows(univariate, correlations, srmr) %>%
+    mutate(set = set, wave = wave)
+}
+
+b_df = bind_rows(lapply(seq_len(nrow(b_results$joblist)), function(j) {
+  set  = b_results$joblist$pgs_set[j]
+  wave = rq1y_twin1[b_results$joblist$i[j]]
+  tidy_comparison(
+    comparison = b_results$comparisons[[paste(set, wave, sep = "_")]],
+    vars       = b_results$pgs_sets[[set]],
+    set        = set,
+    wave       = wave
+  )
+})) %>%
+  select(-starts_with(".")) %>%
+  rename(estimate = y, ci_low = ymin, ci_high = ymax) %>%
+  mutate(
+    wave_label       = factor(waves_labels[match(wave, waves)], levels = waves_labels),
+    variable_label   = var_labels[variable],
+    variable_2_label = var_labels[variable_2],
+    is_pgs           = str_detect(variable, "^pgsc?_"),
+    # Attritioning on genotyping only removes twins without PGS, so it cannot
+    # change any PGS statistic (bootstrap changes are exactly 0): set these to NA
+    not_applicable   = wave == "hasgeno1" & (is_pgs | str_detect(coalesce(variable_2, ""), "^pgsc?_") | (stat == "srmr" & set == "pgs")),
+    across(c(estimate, ci_low, ci_high, pval), ~ ifelse(not_applicable, NA, .x))
+  ) %>%
+  group_by(set, wave, stat) %>%
+  mutate(pval_adj = p.adjust(pval, method = "holm")) %>%   # Bonferroni-Holm within each set, time point and statistic (means, variances and correlations; as RQ2 toddlerhood, Fig 3a/3b). NA (not applicable) p values are excluded from the family
+  ungroup()
+
+## Main results: PGS (residualised on PCs) + outcomes
+b_main = b_df %>% filter(set == "pgs_pheno")
+
+```
+
+## Means and Variances
+
+### Table: standardised mean differences and variance changes
+
+For each PGS and outcome, the table shows the standardised mean difference (SMD) and percentage change in variance between the attritioned and original samples, with bootstrap 95% CIs. P values are Bonferroni-Holm adjusted across the 16 variables within each attrition time point and statistic (as for the toddlerhood variables in RQ2). Increases are shaded red and decreases blue (as in the plots): a darker shade marks effects significant after Holm correction (p<sub>Holm</sub> < .05), and a very light shade marks effects significant only before correction (p<sub>uncorrected</sub> < .05, p<sub>Holm</sub> ≥ .05).
+
+```{r}
+#| label: gt-smd-var-table
+
+b_main %>%
+  filter(stat %in% c("smd", "var")) %>%
+  select(wave_label, variable_label, stat, estimate, ci_low, ci_high, pval, pval_adj) %>%
+  pivot_wider(
+    names_from  = stat,
+    values_from = c(estimate, ci_low, ci_high, pval, pval_adj)
+  ) %>%
+  mutate(variable_label = factor(variable_label, levels = variable_order)) %>%
+  arrange(wave_label, variable_label) %>%
+  rename(Variable = variable_label) %>%
+  gt(groupname_col = "wave_label") %>%
+  tab_options(
+    table.width               = px(800),
+    quarto.disable_processing = TRUE   # stop Quarto adding Bootstrap 'table-striped' (alternating grey rows)
+  ) %>%
+  tab_spanner(
+    label   = "Standardized Mean Difference",
+    columns = c(estimate_smd, ci_low_smd, ci_high_smd, pval_smd, pval_adj_smd)
+  ) %>%
+  tab_spanner(
+    label   = "Variance % Change",
+    columns = c(estimate_var, ci_low_var, ci_high_var, pval_var, pval_adj_var)
+  ) %>%
+  cols_label(
+    estimate_smd = "Est", ci_low_smd = "LB", ci_high_smd = "UB", pval_smd = md("p<sub>uncorrected</sub>"), pval_adj_smd = md("p<sub>adj</sub>"),
+    estimate_var = "Est", ci_low_var = "LB", ci_high_var = "UB", pval_var = md("p<sub>uncorrected</sub>"), pval_adj_var = md("p<sub>adj</sub>")
+  ) %>%
+  fmt(
+    columns = c(estimate_smd, ci_low_smd, ci_high_smd, pval_smd, pval_adj_smd, pval_var, pval_adj_var),
+    fns     = function(x) gbtoolbox::apa_num(x, n_decimal_places = 3)
+  ) %>%
+  fmt_percent(columns = c(estimate_var, ci_low_var, ci_high_var), decimals = 1) %>%
+  sub_missing(missing_text = "NA") %>%
+  tab_style(style = cell_text(size = px(10)), locations = list(cells_body(), cells_column_labels(), cells_column_spanners(), cells_footnotes())) %>%
+  tab_style(style = cell_text(size = px(10), align = "center"), locations = cells_row_groups()) %>%
+  # Shading: darker shade = significant after Holm correction; very light shade = p_unadj < .05 only.
+  # Red = increase, blue = decrease (matching the plots' #d73027 / #2166ac).
+  # SMD: unadjusted-only significance (light)
+  tab_style(
+    style     = cell_fill(color = "#fbe5e1"),
+    locations = cells_body(columns = ends_with("_smd"), rows = coalesce(pval_smd < 0.05 & !(pval_adj_smd < 0.05) & estimate_smd > 0, FALSE))
+  ) %>%
+  tab_style(
+    style     = cell_fill(color = "#e5eff7"),
+    locations = cells_body(columns = ends_with("_smd"), rows = coalesce(pval_smd < 0.05 & !(pval_adj_smd < 0.05) & estimate_smd < 0, FALSE))
+  ) %>%
+  # SMD: Holm-significant (dark)
+  tab_style(
+    style     = cell_fill(color = "#f4a582"),
+    locations = cells_body(columns = ends_with("_smd"), rows = coalesce(pval_adj_smd < 0.05 & estimate_smd > 0, FALSE))
+  ) %>%
+  tab_style(
+    style     = cell_fill(color = "#92c5de"),
+    locations = cells_body(columns = ends_with("_smd"), rows = coalesce(pval_adj_smd < 0.05 & estimate_smd < 0, FALSE))
+  ) %>%
+  # Variance: unadjusted-only significance (light)
+  tab_style(
+    style     = cell_fill(color = "#fbe5e1"),
+    locations = cells_body(columns = ends_with("_var"), rows = coalesce(pval_var < 0.05 & !(pval_adj_var < 0.05) & estimate_var > 0, FALSE))
+  ) %>%
+  tab_style(
+    style     = cell_fill(color = "#e5eff7"),
+    locations = cells_body(columns = ends_with("_var"), rows = coalesce(pval_var < 0.05 & !(pval_adj_var < 0.05) & estimate_var < 0, FALSE))
+  ) %>%
+  # Variance: Holm-significant (dark)
+  tab_style(
+    style     = cell_fill(color = "#f4a582"),
+    locations = cells_body(columns = ends_with("_var"), rows = coalesce(pval_adj_var < 0.05 & estimate_var > 0, FALSE))
+  ) %>%
+  tab_style(
+    style     = cell_fill(color = "#92c5de"),
+    locations = cells_body(columns = ends_with("_var"), rows = coalesce(pval_adj_var < 0.05 & estimate_var < 0, FALSE))
+  ) %>%
+  tab_style(
+    style     = cell_text(color = "grey60"),
+    locations = cells_body(rows = is.na(estimate_smd))
+  ) %>%
+  tab_footnote(
+    footnote  = md("<em>Note.</em> Est = Estimate, LB = Lower Bound 95% Confidence Interval, UB = Upper Bound 95% Confidence Interval. Red = increase, blue = decrease. Darker shading: p<sub>Holm</sub> < .05; very light shading: p<sub>uncorrected</sub> < .05 but p<sub>Holm</sub> ≥ .05. NA = not applicable: attritioning on genotyping removes only twins without PGS, so PGS statistics cannot change."),
+    placement = "right"
+  ) %>%
+  tab_footnote(
+    footnote  = md("Standardized mean difference = (Mean<sub>attritioned</sub> - Mean<sub>original</sub>) / SD<sub>original</sub>"),
+    locations = cells_column_spanners(spanners = "Standardized Mean Difference"),
+    placement = "right"
+  ) %>%
+  tab_footnote(
+    footnote  = md("Percentage change = (Var<sub>attritioned</sub> - Var<sub>original</sub>) / Var<sub>original</sub>"),
+    locations = cells_column_spanners(spanners = "Variance % Change"),
+    placement = "right"
+  ) %>%
+  opt_footnote_marks(marks = c("*", "†", "‡"))
+
+```
+
+### Plot: standardised mean differences by attrition time point
+
+```{r}
+#| label: plot-smd-forest
+#| fig-width: 8
+#| fig-height: 7
+
+b_main %>%
+  filter(stat == "smd") %>%
+  mutate(
+    variable_label = factor(variable_label, levels = rev(variable_order)),
+    type           = ifelse(is_pgs, "Polygenic scores", "Adolescent outcomes"),
+    type           = factor(type, levels = c("Adolescent outcomes", "Polygenic scores"))
+  ) %>%
+  ggplot(aes(x = estimate, y = variable_label, colour = wave_label)) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey50") +
+  geom_pointrange(
+    aes(xmin = ci_low, xmax = ci_high),
+    position = position_dodge(width = 0.7),
+    size     = 0.25
+  ) +
+  facet_grid(type ~ ., scales = "free_y", space = "free_y") +
+  scale_colour_manual(values = c("#fdae61", "#f46d43", "#d73027", "#a50026", "#4d4d4d")) +   # Genotyped in grey (outcomes only)
+  labs(
+    x      = expression(frac(bar(X)[attritioned] - bar(X)[original], SD[original])),
+    y      = NULL,
+    colour = "Attrition time point"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position  = "bottom",
+    strip.text       = element_text(face = "bold"),
+    panel.grid.minor = element_blank()
+  )
+
+save_plot("14_pgs_B_smd_forest", width = 8, height = 7)
+
+```
+
+[📊 View Full Resolution SMD Plot (PNG)](plots/pngs/14_pgs_B_smd_forest.png)
+
+### Circular heatmaps
+
+Cells are coloured and labelled only where p<sub>Holm</sub> < .05 (Bonferroni-Holm adjustment across the 16 variables within each time point and statistic, as for the toddlerhood heatmaps). The correlation analyses below use the same Bonferroni-Holm correction. Grey cells (PGS at the Genotyped time point) are not applicable, as attritioning on genotyping cannot change PGS statistics.
+
+```{r}
+#| label: heatmap-function
+
+
+plot_circular_heatmap = function(data, label_fun, limits, subtitle, tag, label_size = 5) {
+
+  data = data %>%
+    mutate(
+      variable_label    = factor(variable_label, levels = variable_order),
+      Variables_wrapped = factor(str_wrap(variable_label, width = 10), levels = str_wrap(variable_order, width = 10)),
+      fill_value        = ifelse(coalesce(pval_adj < 0.05, FALSE), estimate, NA)
+    )
+
+  ggplot(data, aes(x = Variables_wrapped, y = wave_label)) +
+    geom_tile(aes(fill = fill_value), color = "black", linewidth = 0.5) +
+    geom_tile(data = ~ filter(.x, not_applicable), fill = "grey75", color = "black", linewidth = 0.5) +   # not applicable (PGS at Genotyped)
+    geom_text(aes(label = ifelse(coalesce(pval_adj < 0.05, FALSE), label_fun(estimate), "")), size = label_size, color = "black") +
+    coord_polar(theta = "x", start = 0, direction = 1, clip = "off") +
+    scale_y_discrete(expand = expansion(add = c(1.5, 0.5))) +                    # empty centre so the inner ring is not too crowded
+    scale_fill_gradient2(
+      low = "#2166ac", mid = "white", high = "#d73027",
+      midpoint = 0, limits = limits, na.value = "white", guide = "none"
+    ) +
+    labs(subtitle = subtitle, tag = tag) +
+    theme_minimal() +
+    theme(
+      axis.text.x       = element_text(angle = 0, size = 10, color = "black"),
+      axis.text.y       = element_blank(),
+      axis.title        = element_blank(),
+      panel.grid        = element_blank(),
+      panel.background  = element_blank(),
+      plot.background   = element_blank(),
+      plot.subtitle     = element_text(hjust = 0.5, size = 17, margin = margin(b = -15)),  # less negative than RQ2/RQ3 (-45): with 16 segments, axis labels sit at the top of the circle
+      plot.tag          = element_text(hjust = 0, vjust = 0, size = 30, face = "bold"),
+      plot.tag.position = "topleft"
+    ) +
+    lapply(seq_along(levels(data$wave_label)), function(i) {                   # bold, right-aligned at 12 o'clock as in 3a/3b, on a white background
+      annotate("label", x = 0.5, y = i, label = levels(data$wave_label)[i], size = 3.8,
+               hjust = 1, angle = 5, fontface = "bold", fill = "white", label.size = 0,
+               label.padding = unit(0.1, "lines"))
+    })
+}
+
+```
+
+#### Standardised mean differences
+
+```{r}
+#| label: heatmap-smd
+
+plot_circular_heatmap(
+  data      = b_main %>% filter(stat == "smd"),
+  label_fun = function(x) gsub("^(-?)0\\.", "\\1.", sprintf("%.2f", x)),
+  limits    = c(-0.3, 0.3),
+  subtitle  = expression(frac(bar(X)[attritioned] - bar(X)[original], SD[original])),
+  tag       = "c"   # c & d: these panels follow the toddlerhood heatmaps (a & b) in the manuscript figure
+)
+
+save_plot("14_pgs_B_circular_heatmap_smd", width = 9, height = 9, trim = TRUE)
+
+```
+
+[📊 View Full Resolution SMD Heatmap (PNG)](plots/pngs/14_pgs_B_circular_heatmap_smd.png)
+
+#### Variance differences
+
+```{r}
+#| label: heatmap-var
+
+plot_circular_heatmap(
+  data       = b_main %>% filter(stat == "var"),
+  label_fun  = function(x) paste0(sprintf("%.0f", x * 100), "%"),
+  limits     = c(-0.15, 0.15),
+  subtitle   = expression(frac(Var[attritioned] - Var[original], Var[original]) ~ "×" ~ 100),
+  tag        = "d",
+  label_size = 4
+)
+
+save_plot("14_pgs_B_circular_heatmap_var", width = 9, height = 9, trim = TRUE)
+
+```
+
+[📊 View Full Resolution Variance Heatmap (PNG)](plots/pngs/14_pgs_B_circular_heatmap_var.png)
+
+#### Combined SMD and variance heatmaps
+
+```{r}
+#| label: heatmaps-combined
+
+## Side-by-side PNG of the two circular heatmaps above (1 row, 2 columns),
+## following the magick approach used in 8_rq6_3_imputation_results.qmd
+img_smd = magick::image_read(file.path("plots", "pngs", "14_pgs_B_circular_heatmap_smd.png"))
+img_var = magick::image_read(file.path("plots", "pngs", "14_pgs_B_circular_heatmap_var.png"))
+
+## The trimmed images can differ slightly in height: pad both to the same
+## height (centred) so the circles line up
+max_height = max(magick::image_info(img_smd)$height, magick::image_info(img_var)$height)
+pad_to_height = function(img) {
+  magick::image_extent(img, paste0(magick::image_info(img)$width, "x", max_height),
+                       gravity = "center", color = "transparent")
+}
+
+heatmaps_combined = magick::image_append(c(pad_to_height(img_smd), pad_to_height(img_var))) %>%
+  magick::image_scale("50%") %>%
+  magick::image_background("white")                                            # source PNGs are transparent; flatten so black labels stay visible
+
+magick::image_write(heatmaps_combined, file.path("plots", "pngs", "14_pgs_B_circular_heatmaps_combined.png"))
+knitr::include_graphics(file.path("plots", "pngs", "14_pgs_B_circular_heatmaps_combined.png"))
+
+```
+
+[📊 View Full Resolution Combined Heatmaps (PNG)](plots/pngs/14_pgs_B_circular_heatmaps_combined.png)
+
+## Correlations
+
+### Correlations in the original sample
+
+Pairwise correlations between the 12 PGS and four outcomes in the original sample (twin-level, pairwise deletion, as used in the bootstrap comparisons). Correlations involving a PGS use genotyped twins only; outcome-outcome correlations use the full sample.
+
+```{r}
+#| label: original-correlations
+#| fig-width: 11
+#| fig-height: 11
+
+## Variables in the same order as the other plots (outcomes, then PGS)
+original_cor_vars = names(var_labels)[match(variable_order, var_labels)]
+original_cor_vars = original_cor_vars[original_cor_vars %in% b_results$pgs_sets$pgs_pheno]
+
+testthat::test_that("original correlation plot uses all 16 PGS and outcomes", {
+  testthat::expect_setequal(original_cor_vars, b_results$pgs_sets$pgs_pheno)
+})
+
+b_results$original_dataset %>%
+  select(all_of(original_cor_vars)) %>%
+  mutate(across(everything(), as.numeric)) %>%
+  `colnames<-`(var_labels[original_cor_vars]) %>%
+  as.data.frame() %>%
+  gbtoolbox::plot_correlations(
+    confidence_interval      = FALSE,
+    text_size_r              = 3,
+    abs_colour               = FALSE,                                          # signed fill: negative = blue, positive = red
+    low_colour               = "#2166ac",
+    high_colour              = "#d73027",
+    suppress_warning_message = TRUE
+  ) +
+  labs(
+    title    = "Original sample correlations",
+    subtitle = "**Below diagonal:** Correlations.<br>**Diagonal:** Univariate sample sizes.<br>**Above diagonal:** Pairwise sample sizes"
+  ) +
+  theme(
+    axis.text     = element_text(color = "black", size = 10),
+    plot.subtitle = ggtext::element_markdown()
+  )
+
+save_plot("14_pgs_B_original_correlations", width = 11, height = 11)
+
+```
+
+[📊 View Full Resolution Original Correlations Plot (PNG)](plots/pngs/14_pgs_B_original_correlations.png)
+
+### Change in PGS-outcome correlations
+
+Each cell shows the difference between the attritioned and original correlation of a PGS (rows) with an outcome (columns). Cells are coloured only where p<sub>uncorrected</sub> < .05 (white otherwise), and labelled where p<sub>Holm</sub> < .05 (Bonferroni-Holm correction across all 120 correlations within each attrition time point; at the Genotyped time point, across the 6 outcome-outcome correlations only). Grey cells are not applicable (Genotyped time point).
+
+```{r}
+#| label: pgs-outcome-correlation-changes
+#| fig-width: 12
+#| fig-height: 6
+
+## Variables are ordered PGS then outcomes, so in the lower triangle the row
+## variable ("variable") of a PGS-outcome pair is the outcome, and the column
+## variable ("variable_2") is the PGS
+pgs_outcome_cor = b_main %>%
+  filter(stat == "cor_resid", !is_pgs, str_detect(variable_2, "^pgs")) %>%
+  mutate(
+    pgs_label     = factor(variable_2_label, levels = rev(paste0(pgs_display_order, " PGS"))),
+    outcome_label = factor(variable_label,   levels = outcome_order),
+    # Colour only cells with p_unadj < .05 (others white); not-applicable cells stay NA (grey)
+    fill_value    = ifelse(pval < 0.05 | is.na(pval), estimate, 0)
+  )
+
+testthat::test_that("48 PGS-outcome pairs per time point", {
+  testthat::expect_equal(nrow(pgs_outcome_cor), 48 * length(waves))
+})
+
+ggplot(pgs_outcome_cor, aes(x = outcome_label, y = pgs_label, fill = fill_value)) +
+  geom_tile(colour = "white") +
+  geom_text(aes(label = ifelse(coalesce(pval_adj < 0.05, FALSE), gsub("^(-?)0\\.", "\\1.", sprintf("%.2f", estimate)), "")), size = 3) +
+  facet_wrap(~ wave_label, nrow = 1) +
+  scale_fill_gradient2(low = "#2166ac", mid = "white", high = "#d73027", midpoint = 0, limits = c(-0.08, 0.08), oob = scales::squish, na.value = "grey75") +
+  labs(x = NULL, y = NULL, fill = expression(r[attritioned] - r[original])) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), panel.grid = element_blank(), legend.position = "bottom")
+
+save_plot("14_pgs_B_pgs_outcome_correlation_changes", width = 12, height = 6)
+
+```
+
+[📊 View Full Resolution Plot (PNG)](plots/pngs/14_pgs_B_pgs_outcome_correlation_changes.png)
+
+### Change in all correlations
+
+Change in the correlations between all 16 variables (PGS-PGS, PGS-outcome and outcome-outcome pairs; lower triangle). Lines separate the PGS from the outcomes. Every cell shows its change in correlation, but cells are coloured only where p<sub>uncorrected</sub> < .05 (white otherwise); changes significant at p<sub>Holm</sub> < .05 (Bonferroni-Holm correction across all 120 correlations within each attrition time point; 6 outcome-outcome correlations at the Genotyped time point) are shown in larger bold text, others in small grey text. Grey cells without text are not applicable (correlations involving a PGS at the Genotyped time point).
+
+```{r}
+#| label: all-correlation-changes-heatmap
+#| fig-width: 12
+#| fig-height: 18
+
+n_outcomes = length(outcome_order)   # outcomes come first in variable_order
+
+## Place each pair in the lower triangle: the variable that comes first in
+## variable_order goes on the x axis, the other on the y axis
+all_cor_changes = b_main %>%
+  filter(stat == "cor_resid") %>%
+  mutate(
+    position_1 = match(variable_label,   variable_order),
+    position_2 = match(variable_2_label, variable_order),
+    x_label    = factor(variable_order[pmin(position_1, position_2)], levels = variable_order),
+    y_label    = factor(variable_order[pmax(position_1, position_2)], levels = rev(variable_order)),
+    cell_label = gsub("^(-?)0\\.", "\\1.", sprintf("%.2f", round(estimate, 2) + 0)),  # e.g. -.07; + 0 turns -0 into 0 so no "-.00"
+    # Colour only cells with p_unadj < .05 (others white); not-applicable cells are NA and overlaid in grey
+    fill_value = ifelse(pval < 0.05 | is.na(pval), estimate, 0)
+  )
+
+testthat::test_that("120 correlation changes per time point, all in the lower triangle", {
+  testthat::expect_equal(nrow(all_cor_changes), 120 * length(waves))
+  testthat::expect_false(anyNA(all_cor_changes$x_label))
+  testthat::expect_true(all(all_cor_changes$position_1 != all_cor_changes$position_2))
+})
+
+plot_all_cor_changes = function(data) {
+  ggplot(data, aes(x = x_label, y = y_label, fill = fill_value)) +
+    geom_tile(colour = "white") +
+    # Non-significant changes: small grey text; Holm-significant changes: larger bold black text
+    geom_text(data = ~ filter(.x, pval_adj >= 0.05), aes(label = cell_label), size = 2.3, colour = "grey55") +
+    geom_text(data = ~ filter(.x, pval_adj <  0.05), aes(label = cell_label), size = 3.4, fontface = "bold", colour = "black") +   # filter() drops NA (not applicable) cells
+    geom_tile(data = ~ filter(.x, not_applicable), fill = "grey75", colour = "white") +
+    geom_vline(xintercept = n_outcomes + 0.5, linewidth = 0.4) +
+    geom_hline(yintercept = length(variable_order) - n_outcomes + 0.5, linewidth = 0.4) +
+    # Strip titles use the same plotmath notation as the mean/variance heatmap
+    # subtitles (Fig. 3), on one line: a bold prefix naming the attrition time
+    # point, then r[attritioned] - r[original]. The time point is inserted via
+    # bquote() as a string, so labels such as "Y26 (q'aire)" need no escaping
+    # for the plotmath parser.
+    facet_wrap(~ wave_label, ncol = 2, dir = "h",
+               labeller = function(labels) {
+                 list(lapply(as.character(labels$wave_label), function(w) {
+                   as.expression(bquote(bold(.(paste0("Attritioned at ", w, ":"))) ~
+                                          r[attritioned] - r[original]))
+                 }))
+               }) +
+    scale_x_discrete(drop = FALSE) +
+    scale_y_discrete(drop = FALSE) +
+    scale_fill_gradient2(low = "#2166ac", mid = "white", high = "#d73027", midpoint = 0,
+                         limits = c(-0.08, 0.08), oob = scales::squish) +
+    labs(x = NULL, y = NULL) +
+    theme_minimal() +
+    theme(
+      axis.text.x     = element_text(angle = 45, hjust = 1, size = 7),
+      axis.text.y     = element_text(size = 7),
+      panel.grid      = element_blank(),
+      strip.text      = element_text(size = 13),
+      legend.position = "none"
+    )
+}
+
+## Main text (manuscript Fig. 4): the participation time points only. At the
+## Genotyped time point only the 6 outcome-outcome correlations can change, so
+## it is summarised in the text and shown in a separate supplementary plot.
+plot_all_cor_changes(filter(all_cor_changes, wave_label != "Genotyped") %>% mutate(wave_label = droplevels(wave_label)))
+save_plot("14_pgs_B_all_correlation_changes", width = 12, height = 12)
+
+## Supplement: all time points, including Genotyped
+plot_all_cor_changes(all_cor_changes)
+save_plot("14_pgs_B_all_correlation_changes_with_genotyped", width = 12, height = 18)
+
+## Largest change at the Genotyped time point (reported in the manuscript text)
+all_cor_changes %>%
+  filter(wave_label == "Genotyped", !not_applicable) %>%
+  summarise(n_correlations = dplyr::n(), max_abs_change = max(abs(estimate)), n_significant = sum(pval_adj < .05))
+
+```
+
+[📊 View Full Resolution Plot (PNG)](plots/pngs/14_pgs_B_all_correlation_changes.png) (participation time points only) · [📊 With Genotyped (PNG)](plots/pngs/14_pgs_B_all_correlation_changes_with_genotyped.png)
+
+### Table: all correlation changes
+
+For every pair of adolescent outcomes and PGS, the table shows the change in correlation (attritioned − original) with bootstrap 95% CIs and uncorrected and Bonferroni-Holm adjusted p-values, grouped by attrition time point and sorted by the size of the change. Shading follows the plots: red for increases and blue for decreases, with darker shades for changes significant after Holm correction and lighter shades for changes significant only before correction.
+
+```{r}
+#| label: all-correlation-changes
+
+b_main %>%
+  filter(stat == "cor_resid", !not_applicable) %>%
+  transmute(
+    wave_label,
+    var1     = variable_2_label,
+    var2     = variable_label,
+    estimate,
+    ci_low,
+    ci_high,
+    pval,
+    pval_adj
+  ) %>%
+  arrange(wave_label, desc(abs(estimate))) %>%
+  gt(groupname_col = "wave_label") %>%
+  tab_options(
+    table.width               = px(800),
+    quarto.disable_processing = TRUE   # stop Quarto adding Bootstrap 'table-striped' (alternating grey rows)
+  ) %>%
+  tab_spanner(
+    label   = "Change in Correlation",
+    columns = c(estimate, ci_low, ci_high, pval, pval_adj)
+  ) %>%
+  cols_label(
+    var1 = "Variable 1", var2 = "Variable 2",
+    estimate = "Est", ci_low = "LB", ci_high = "UB",
+    pval = md("p<sub>uncorrected</sub>"), pval_adj = md("p<sub>Holm</sub>")
+  ) %>%
+  fmt(
+    columns = c(estimate, ci_low, ci_high, pval, pval_adj),
+    fns     = function(x) gbtoolbox::apa_num(x, n_decimal_places = 3)
+  ) %>%
+  tab_style(style = cell_text(size = px(10)), locations = list(cells_body(), cells_column_labels(), cells_column_spanners(), cells_footnotes())) %>%
+  tab_style(style = cell_text(size = px(10), align = "center"), locations = cells_row_groups()) %>%
+  # Shading: darker shade = significant after Holm correction; very light shade = p_unadj < .05 only.
+  # Red = increase, blue = decrease (matching the plots' #d73027 / #2166ac).
+  tab_style(
+    style     = cell_fill(color = "#fbe5e1"),
+    locations = cells_body(columns = c(estimate, ci_low, ci_high, pval, pval_adj), rows = coalesce(pval < 0.05 & !(pval_adj < 0.05) & estimate > 0, FALSE))
+  ) %>%
+  tab_style(
+    style     = cell_fill(color = "#e5eff7"),
+    locations = cells_body(columns = c(estimate, ci_low, ci_high, pval, pval_adj), rows = coalesce(pval < 0.05 & !(pval_adj < 0.05) & estimate < 0, FALSE))
+  ) %>%
+  tab_style(
+    style     = cell_fill(color = "#f4a582"),
+    locations = cells_body(columns = c(estimate, ci_low, ci_high, pval, pval_adj), rows = coalesce(pval_adj < 0.05 & estimate > 0, FALSE))
+  ) %>%
+  tab_style(
+    style     = cell_fill(color = "#92c5de"),
+    locations = cells_body(columns = c(estimate, ci_low, ci_high, pval, pval_adj), rows = coalesce(pval_adj < 0.05 & estimate < 0, FALSE))
+  ) %>%
+  tab_footnote(
+    footnote  = md("<em>Note.</em> Est = Estimate, LB = Lower Bound 95% Confidence Interval, UB = Upper Bound 95% Confidence Interval. Rows sorted by absolute change within each time point. Red = increase, blue = decrease. Darker shading: p<sub>Holm</sub> < .05 (Bonferroni-Holm, within time point); very light shading: p<sub>uncorrected</sub> < .05 but p<sub>Holm</sub> ≥ .05. At the Genotyped time point only outcome-outcome correlations can change, so only these are shown."),
+    placement = "right"
+  ) %>%
+  tab_footnote(
+    footnote  = md("Change in correlation = r<sub>attritioned</sub> - r<sub>original</sub>"),
+    locations = cells_column_spanners(spanners = "Change in Correlation"),
+    placement = "right"
+  ) %>%
+  opt_footnote_marks(marks = c("*", "†", "‡"))
+
+```
+
+### Number of significant correlation changes
+
+With 120 correlations per time point, about 6 would have p<sub>uncorrected</sub> < .05 by chance. At the Genotyped time point only the outcome-outcome correlations are shown.
+
+```{r}
+#| label: n-significant-correlations
+
+b_main %>%
+  filter(stat == "cor_resid", !not_applicable) %>%
+  mutate(
+    pair_type = case_when(
+      str_detect(variable, "^pgs") & str_detect(variable_2, "^pgs")   ~ "PGS - PGS",
+      !str_detect(variable, "^pgs") & !str_detect(variable_2, "^pgs") ~ "Outcome - outcome",
+      TRUE                                                            ~ "PGS - outcome"
+    )
+  ) %>%
+  group_by(`Attrition time point` = wave_label, pair_type) %>%
+  summarise(
+    n_pairs          = dplyr::n(),
+    n_p_unadj_05     = sum(pval < 0.05),
+    n_p_holm_05      = sum(pval_adj < 0.05),
+    max_abs_change   = max(abs(estimate)),
+    .groups = "drop"
+  ) %>%
+  gt(groupname_col = "Attrition time point") %>%
+  fmt_number(columns = max_abs_change, decimals = 3)
+
+```
+
+### SRMR
+
+Standardised root mean square residual between the attritioned and original correlation matrices. SRMR is always positive, so its p values are not meaningful and are not shown. At the Genotyped time point, PGS-only SRMR is not applicable, and the PGS + outcomes SRMR reflects only the 6 outcome-outcome correlations (the other 114 correlation changes are 0 by construction).
+
+```{r}
+#| label: srmr
+
+b_df %>%
+  filter(stat == "srmr", set %in% c("pgs", "pgs_pheno")) %>%
+  mutate(set = recode(set, pgs = "PGS only", pgs_pheno = "PGS + outcomes")) %>%
+  transmute(set, wave_label, SRMR = ifelse(not_applicable, "NA", sprintf("%.3f [%.3f, %.3f]", estimate, ci_low, ci_high))) %>%
+  pivot_wider(names_from = set, values_from = SRMR) %>%
+  rename(`Attrition time point` = wave_label) %>%
+  gt()
+
+```
+
+## Sensitivity analysis: chip-adjusted PGS
+
+PGS additionally residualised on genotyping chip (`pgsc_*`). Because the first genotyping batch (Affymetrix) is enriched for participants, chip adjustment may remove part of the selection signal; see `PGS_ANALYSIS_NOTES.txt` (D5).
+
+```{r}
+#| label: sensitivity-chip
+
+chip_comparison = b_df %>%
+  filter(set %in% c("pgs_pheno", "pgsc_pheno"), stat %in% c("smd", "var"), is_pgs, !not_applicable) %>%
+  mutate(pgs = str_replace(variable, "^pgsc_", "pgs_")) %>%
+  select(set, wave_label, stat, pgs, estimate) %>%
+  pivot_wider(names_from = set, values_from = estimate) %>%
+  mutate(difference = pgsc_pheno - pgs_pheno)
+
+chip_comparison %>%
+  group_by(Statistic = stat) %>%
+  summarise(
+    `Correlation (main vs chip-adjusted)` = cor(pgs_pheno, pgsc_pheno),
+    `Max absolute difference`             = max(abs(difference))
+  ) %>%
+  gt() %>%
+  fmt_number(columns = -Statistic, decimals = 4)
+
+```

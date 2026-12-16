@@ -1,0 +1,440 @@
+---
+title: "S18: Can weighting or imputation remove attrition bias in the cognitive ability × EA PGS correlation?"
+format:
+  html:
+    embed-resources: true
+    fig-width: 8
+    fig-height: 6
+    code-link: true
+    code-fold: true
+    code-tools: true
+    df-print: paged
+    toc: true
+    grid:
+      body-width: 1000px
+editor: source
+editor_options:
+  chunk_output_type: console
+---
+
+## Description
+
+### Background
+
+In the PGS attrition analyses (`14_pgs_B`), attrition on the **Y26 web test** reduced the correlation between **Y12 cognitive ability** (`lcg`) and the **educational attainment polygenic score** (EA4 PGS, `pgs_ea`) by about .07. It was the only one of the 120 correlation changes that remained significant after Bonferroni-Holm correction. Twins who took part at Y26 had higher cognitive ability and higher EA PGS than those who did not, and within that selected group the two variables were less strongly correlated. This is the pattern expected when selection depends on both variables (range restriction / collider-type selection).
+
+Here we ask whether the two attrition corrections used for RQ3 can remove this bias: **inverse probability weighting** and **multiple imputation**. The design repeats the RQ3 method comparison (`16_method_comparison`), but in a simplified setting with only two variables and one attrition time point.
+
+### Design
+
+| | |
+|---|---|
+| **Sample** | The RQ3 sample (same exclusions as RQ3 and `16_method_comparison`: families excluded for missing baseline data, families with only one twin, and families with no data on any RQ3 outcome). |
+| **Original ("true") estimates** | Computed in this full sample before attrition, using all available data for each statistic: cognitive ability statistics use every twin with Y12 cognition data, PGS statistics use every genotyped twin, and the correlation uses twins with both. PGS exist only for genotyped twins of White ethnic origin, so only these twins contribute to PGS statistics. |
+| **Attrition** | Y26 web test (`zcdata`) only. For every twin who did *not* take part in the Y26 web test, their Y12 cognitive ability and EA PGS are set to missing. **Only these two variables are attritioned**: every other variable (baseline data, other outcomes, auxiliary variables, other waves) keeps its original data. |
+| **Statistics** | Means (standardised mean difference, SMD: attritioned − original mean, divided by the original SD), variances (% change: (attritioned − original) / original), and the correlation between cognitive ability and the EA PGS (attritioned − original). No ACE models: MZ co-twins share one genotype, so ACE estimates for a PGS are not meaningful. |
+| **Bias** | For each method: (estimate from the attritioned data, after correction) − (original estimate). 0 = no bias. |
+| **Bootstrap** | Clustered by family (whole families resampled with replacement); 10,000 draws per method. Summaries are the bootstrap mean, 95% percentile interval and a two-sided p value from the probability of direction (`.mean_qi_pd`), as in the RQ2/RQ3 results pages. |
+
+### The three methods
+
+**1. Unadjusted.** The attritioned data analysed as they are (available-case analysis).
+
+**2. Inverse probability weighting.** As in the RQ3 weighting analysis (`7_rq6_1_weighting.R`), adapted to two variables:
+
+- The predictors are the RQ1 baseline variables (`rq1x`: sex, parental age, education and occupation, family structure, medical risk factors, ethnicity, language, siblings, pollution, etc.). Their missing values are imputed once (mice, pmm, 50 iterations, family level), as in `7_`.
+- A logistic regression predicts whether a twin's data are still observed after attrition (1) vs observed originally but lost to attrition (0). Twins with no original data on that variable are left out of the model. There are three models: one for cognitive ability (used for its mean and variance), one for the PGS (its mean and variance), and one for having both (the correlation).
+- Weights = 1 / predicted probability, truncated at the 1st and 99th percentiles (as in `7_`). Predictors that are constant in a model's sample are dropped. For example, ethnicity is dropped in the PGS model, because all genotyped twins are of White ethnic origin.
+- **The weights are re-estimated in every bootstrap resample**, so the intervals include the uncertainty in the weights.
+- Weighted mean, variance (`Hmisc::wtd.var`) and correlation (`weights::wtd.cors`) of the attritioned data are compared with the unweighted original estimates.
+- The unadjusted and weighted estimates are computed on the same bootstrap resamples (`18_1_unadjusted_weighting.R`), so their difference can be tested directly.
+
+**3. Multiple imputation.** As in the RQ3 *quickpred* imputation variant (`15_quickpred_*`), adapted to two variables:
+
+- **Data:** wide format (one row per family, twin and co-twin columns), imputed separately in each of the five sex-zygosity groups, with predictive mean matching. There are 250 imputations × 75 iterations (one mice chain per imputation), run on the CREATE cluster.
+- **Imputed ("focal") variables:** cognitive ability and the EA PGS, for twin and co-twin. All four always predict each other, whatever quickpred selects. So a twin's missing cognition is always predicted from their own PGS and from the co-twin's cognition and PGS, and vice versa.
+- **Candidate auxiliary variables:** all RQ3 auxiliary variables (`rq6z_vars`: family background, earlier and later cognitive, educational and behavioural measures), plus GCSE (twin and co-twin), which is not attritioned here.
+  - **No Year 12 variables are used.** This simulates losing *all* data from the Y12 time point for non-participants, not just cognitive ability. So the other two Y12 RQ3 outcomes (depression, externalising) are excluded. `rq6z_vars` itself has no Y12 variables. The nearest auxiliaries in time are therefore from Y10 and Y14.
+  - **The other 11 PGS are not used.** In real data they would be missing for exactly the same twins as the EA PGS (no genotype, no scores). Keeping them observed would let the cognitive performance and executive function PGS predict the missing EA PGS almost perfectly.
+- **Selection (`mice::quickpred`, as in `15_`):** quickpred is run once, on the attritioned data pooled over the sex-zygosity groups. A candidate is a predictor of a focal variable if its absolute correlation with that variable, or with that variable's missingness indicator, exceeds .2, and it is observed for at least 25% of the cases where the focal variable is missing. A candidate stays in the model only if it is selected for at least one focal variable. Twin and co-twin versions stay in or out together. Dropped candidates are neither imputed nor used as predictors.
+- **MZ twins:** MZ co-twins share one genotype. In the MZ groups, a twin whose PGS was lost to attrition, but whose co-twin took part, gets the co-twin's PGS before imputation. This is exactly their own PGS. The co-twin PGS column is then not imputed or used as a predictor, and after imputation it is set equal to the twin's PGS.
+  - So imputation (unlike weighting) fully recovers the PGS of MZ non-participants whose co-twin took part. This is a real advantage of imputation in twin data, not an artefact, but it is part of what makes imputation work here (see *Sample sizes*).
+- **After imputation:** focal values that were missing in the *original* data (e.g. twins who were never genotyped) are set back to missing. Only values removed by attrition are replaced by imputations, so the imputed and original estimates use the same twins.
+- **Bootstrap:** each imputed dataset is compared with the original data in 40 clustered bootstrap resamples (250 × 40 = 10,000 draws), using `.boot_compare_df` from `0_functions.R` (as in `8_rq6_2` / `15_quickpred_4`).
+
+### Scripts
+
+| Script | Purpose | Output |
+|---|---|---|
+| `18_0_setup.R` | Data, exclusions, original and attritioned data (sourced by the others) | – |
+| `18_1_unadjusted_weighting.R` | Unadjusted and weighted bootstrap comparisons | `results/18_1_unadjusted_weighting.Rds` |
+| `18_2_imputation_prepare.R` | quickpred selection, imputation models, cluster input | `results/18_2_*.Rds` |
+| `18_3_imputation_cluster_slurm`, `18_3_imputation_cluster_task.R` | Imputations on CREATE (one imputation per array task) | `results/18_3_cluster/` |
+| `18_4_imputation_combine.R` | Combine imputations, convergence diagnostics | `results/18_4_imputed.Rds`, `results/18_4_diagnostics.Rds` |
+| `18_5_imputation_bootstrap.R` | Imputed bootstrap comparisons | `results/18_5_imputation_bootstrap.Rds` |
+| `18_6_results.qmd` | This page | – |
+
+These analyses were not pre-registered and are exploratory.
+
+## Load data
+
+```{r load-data}
+#| output: false
+
+source("18_0_setup.R")
+
+res_w = readRDS(file.path("results", "18_1_unadjusted_weighting.Rds"))
+
+imp_file  = file.path("results", "18_5_imputation_bootstrap.Rds")
+diag_file = file.path("results", "18_4_diagnostics.Rds")
+has_imp   = file.exists(imp_file)
+res_i     = if (has_imp) readRDS(imp_file) else NULL
+diag_i    = if (file.exists(diag_file)) readRDS(diag_file) else NULL
+aux_sel   = readRDS(file.path("results", "18_2_aux_selection.Rds"))
+
+if (!has_imp) message("Imputation results not found yet: only the unadjusted and weighted results are shown.")
+
+stat_levels = c("smd_lcg", "smd_pgs", "var_lcg", "var_pgs", "cor")
+stat_labels = c(
+  smd_lcg = "Mean: cognitive ability (SMD)",
+  smd_pgs = "Mean: EA PGS (SMD)",
+  var_lcg = "Variance: cognitive ability (% change)",
+  var_pgs = "Variance: EA PGS (% change)",
+  cor     = "Correlation: cognitive ability × EA PGS"
+)
+
+method_levels  = c("Unadjusted", "Weighted", "Imputed")
+method_colours = c("Unadjusted" = "#000000", "Weighted" = "#D55E00", "Imputed" = "#0072B2")   # as 16_method_comparison
+
+draws = list(
+  Unadjusted = res_w$draws$unadjusted,
+  Weighted   = res_w$draws$weighted
+)
+if (has_imp) draws$Imputed = res_i$draws
+
+summ = bind_rows(lapply(names(draws), function(m)
+  bind_rows(lapply(stat_levels, function(s) .mean_qi_pd(draws[[m]][, s]) %>% mutate(method = m, stat = s)))
+)) %>%
+  mutate(
+    method = factor(method, levels = method_levels),
+    stat   = factor(stat, levels = stat_levels)
+  )
+
+label_of = function(v) sapply(v, function(x) {
+  l = if (x %in% colnames(df)) attr(df[[x]], "label") else NULL
+  if (is.null(l)) x else as.character(l)[1]
+})
+
+oe = res_w$original_estimates
+```
+
+## Sample sizes
+
+```{r sample-sizes}
+is_mz_long  = str_detect(as.character(original_long$sexzyg), "^MZ")
+mz_recover  = sum(is_mz_long & is.na(attritioned_long$pgs_ea1) & !is.na(original_long$pgs_ea1) &
+                  ave(!is.na(attritioned_long$pgs_ea1), original_long$randomfamid, FUN = function(x) any(x)))
+
+tibble(
+  ` `                         = c("Cognitive ability (Y12)", "EA PGS", "Both"),
+  `Original sample`           = c(oe["n_lcg"], oe["n_pgs"], oe["n_both"]),
+  `After Y26 web attrition`   = c(oe["n_lcg_attr"], oe["n_pgs_attr"], oe["n_both_attr"])
+) %>%
+  mutate(`% retained` = round(100 * `After Y26 web attrition` / `Original sample`, 1)) %>%
+  knitr::kable()
+```
+
+The RQ3 sample has `r nrow(df)` twins in `r n_distinct(df$randomfamid)` families. `r sum(df$zcdata1 == 1)` twins (`r round(100 * mean(df$zcdata1 == 1), 1)`%) took part in the Y26 web test. Attrition therefore removes most of the data: only about a quarter to a third of the original observations are left.
+
+`r mz_recover` attritioned MZ twins have a co-twin who took part. Their PGS is recovered exactly by the imputation (see *Description*), i.e. `r round(100 * mz_recover / (oe["n_pgs"] - oe["n_pgs_attr"]), 1)`% of the PGS values lost to attrition.
+
+## Original estimates
+
+```{r original}
+tibble(
+  Statistic = c("Mean, cognitive ability", "SD, cognitive ability", "Mean, EA PGS", "SD, EA PGS", "Correlation"),
+  Original  = round(c(oe["mean_lcg"], oe["sd_lcg"], oe["mean_pgs"], oe["sd_pgs"], oe["cor"]), 3)
+) %>% knitr::kable()
+```
+
+The PGS is standardised in the genotyped sample (`14_pgs_0_prepare.R`), so its mean and SD in the RQ3 sample are close to 0 and 1.
+
+## Main results: bias by method
+
+**What this section tests.** In research question 2, attritioning on Year 26 web test participation weakened the correlation between Year 12 cognitive ability and the educational attainment (EA) PGS from `r sub("^0", "", sprintf("%.2f", oe["cor"]))` to `r sub("^0", "", sprintf("%.2f", oe["cor"] + summ$y[summ$method == "Unadjusted" & summ$stat == "cor"]))`. This was the only correlation change that remained significant after Bonferroni-Holm correction. Here we test whether the two corrections evaluated in research question 3, inverse probability (IP) weighting and multiple imputation, can remove this bias. We repeated the research question 3 analyses for these two variables only (full details are in the [description of this analysis](18_6_results.html#description)):
+
+- **Attritioning.** For every twin who did not take part in the Year 26 web test, Year 12 cognitive ability and the EA PGS were set to missing. All other variables kept their original data.
+- **Benchmark.** The original estimates come from the same sample before attritioning (`r format(nrow(df), big.mark = ",")` twins in `r format(n_distinct(df$randomfamid), big.mark = ",")` families; see [sample sizes](18_6_results.html#sample-sizes) and [original estimates](18_6_results.html#original-estimates)).
+- **Unadjusted.** The attritioned data analysed as they are.
+- **IP weighting.** Each twin's probability of still having data after attritioning was predicted from the research question 1 baseline variables, and twins were weighted by the inverse of this probability. Weights were re-estimated in every bootstrap resample.
+- **Multiple imputation.** The missing values of cognitive ability and the EA PGS were imputed 250 times, using auxiliary variables selected by `quickpred`. Cognitive ability and the EA PGS always predicted each other. The other 11 PGS and all other Year 12 variables were omitted from the candidate auxiliary variables, to simulate losing all data from that wave.
+
+**How to read the results.** For each statistic and method, *bias* is the estimate from the attritioned data (unadjusted, weighted or imputed) minus the original estimate, so 0 means no bias, and a correction works if it moves the bias towards 0. Bias is expressed as the standardised mean difference for means (in original-sample SD units), the percentage change for variances, and the difference in *r* for the correlation. The table gives the mean bias across 10,000 clustered bootstrap resamples, its 95% percentile interval and a two-sided *p* value testing whether bias differs from 0 (not corrected for multiple comparisons). The last column gives the percentage reduction in absolute bias relative to the unadjusted estimate; negative values mean the correction *increased* the bias. The figure shows the same results. Below them, *The correlation in each sample* translates the bias into the correlation each method estimates, and *Does weighting change the bias?* tests directly whether weighted estimates differ from unadjusted ones.
+
+**Main finding.** Imputation removed most of the bias in the means and variances, and weighting removed some of it. Neither method removed the bias in the correlation: weighting made it slightly larger, and imputation reduced it only slightly.
+
+```{r main-table}
+fmt = function(x, s) ifelse(str_starts(s, "var"), sprintf("%.1f%%", 100 * x), sprintf("%.3f", x))
+
+unadj_abs = summ %>% filter(method == "Unadjusted") %>% select(stat, unadj = y)
+
+tab = summ %>%
+  left_join(unadj_abs, by = "stat") %>%
+  mutate(
+    Bias        = fmt(y, as.character(stat)),
+    `95% CI`    = paste0("[", fmt(ymin, as.character(stat)), ", ", fmt(ymax, as.character(stat)), "]"),
+    p           = ifelse(pval < .001, "< .001", sprintf("%.3f", pval)),
+    `% reduction in |bias|` = ifelse(method == "Unadjusted", "–", sprintf("%.0f%%", 100 * (1 - abs(y) / abs(unadj)))),
+    Statistic   = stat_labels[as.character(stat)]
+  ) %>%
+  arrange(stat, method) %>%
+  select(Statistic, Method = method, Bias, `95% CI`, p, `% reduction in |bias|`)
+
+tab %>%
+  gt::gt(groupname_col = "Statistic") %>%
+  gt::tab_source_note("Bias = corrected attritioned estimate − original estimate (bootstrap mean, 95% percentile interval). % reduction = 100 × (1 − |bias of method| / |unadjusted bias|); negative values mean the method increased the bias.")
+```
+
+```{r forest-plot}
+#| fig-height: 7
+#| fig-width: 9
+
+# Number format for the labels: no leading zero, true minus sign;
+# SMDs and the correlation to 3 decimals, variance changes in % to 1 decimal
+fmt_lab = function(x, is_var) {
+  out = ifelse(is_var, sprintf("%.1f", x), sprintf("%.3f", x))
+  out = sub("^(-?)0\\.", "\\1.", out)
+  str_replace(out, "^-", "−")
+}
+
+plot_d = summ %>%
+  mutate(
+    is_var   = str_starts(as.character(stat), "var"),
+    scale    = ifelse(is_var, 100, 1),
+    across(c(y, ymin, ymax), ~ .x * scale),
+    stat_lab = factor(stat_labels[as.character(stat)], levels = stat_labels),
+    label    = paste0(fmt_lab(y, is_var), ifelse(is_var, "%", ""),
+                      "\n[", fmt_lab(ymin, is_var), ", ", fmt_lab(ymax, is_var), "]")
+  )
+
+# Per-panel offset so each label sits just above its CI, plus invisible points
+# that extend each panel's y range to leave room for the labels
+plot_d = plot_d %>%
+  group_by(stat_lab) %>%
+  mutate(
+    span    = max(ymax) - min(ymin),
+    label_y = ymax + .04 * span,
+    top_y   = max(ymax) + .30 * span
+  ) %>%
+  ungroup()
+
+# One panel per statistic. Layout: rows = variable (cognitive ability, EA PGS),
+# columns = mean and variance; the correlation involves both variables, so it
+# sits in a third column spanning both rows.
+panel_titles = c(
+  smd_lcg = "Cognitive ability: mean (SMD)",
+  var_lcg = "Cognitive ability: variance (% change)",
+  smd_pgs = "EA PGS: mean (SMD)",
+  var_pgs = "EA PGS: variance (% change)",
+  cor     = "Cognitive ability × EA PGS: correlation"
+)
+panel_ylab = c(smd_lcg = "Bias (SMD)", var_lcg = "Bias (% change)",
+               smd_pgs = "Bias (SMD)", var_pgs = "Bias (% change)", cor = "Bias (r)")
+
+make_panel = function(s, show_x = TRUE) {
+  d = plot_d %>% filter(stat == s) %>% mutate(title = panel_titles[s])
+  ggplot(d, aes(x = method, y = y, colour = method)) +
+    geom_hline(yintercept = 0, linetype = "dashed", colour = "grey50") +
+    geom_pointrange(aes(ymin = ymin, ymax = ymax), size = .4) +
+    geom_label(aes(y = label_y, label = label), vjust = 0, size = 2.4, lineheight = .9, show.legend = FALSE,
+               fill = "white", label.size = 0, label.padding = unit(.1, "lines")) +
+    geom_blank(aes(y = top_y)) +
+    facet_wrap(~ title) +
+    scale_colour_manual(values = method_colours, guide = "none") +
+    labs(x = NULL, y = panel_ylab[s]) +
+    theme_bw() +
+    theme(
+      axis.text.x        = if (show_x) element_text(angle = 45, hjust = 1) else element_blank(),
+      axis.ticks.x       = if (show_x) element_line() else element_blank(),
+      strip.background   = element_rect(fill = "grey95"),
+      panel.grid.major.x = element_blank()
+    )
+}
+
+p_forest = patchwork::wrap_plots(
+  A = make_panel("smd_lcg", show_x = FALSE), B = make_panel("var_lcg", show_x = FALSE),
+  C = make_panel("smd_pgs"),                 D = make_panel("var_pgs"),
+  E = make_panel("cor"),
+  design = "ABE\nCDE"
+)
+
+p_forest
+
+ggsave(file.path("plots", "pngs", "18_bias_by_method.png"), p_forest, width = 9, height = 7, dpi = 300)
+ggsave(file.path("plots", "pdfs", "18_bias_by_method.pdf"), p_forest, width = 9, height = 7)
+```
+
+### The correlation in each sample
+
+The table gives the correlation estimated by each method, i.e. the original full-sample correlation plus the mean bias. Bootstrap intervals are shifted in the same way.
+
+```{r corrected-correlations}
+summ %>%
+  filter(stat == "cor") %>%
+  mutate(
+    r    = oe["cor"] + y,
+    r_lo = oe["cor"] + ymin,
+    r_hi = oe["cor"] + ymax
+  ) %>%
+  select(Method = method, r, r_lo, r_hi) %>%
+  bind_rows(tibble(Method = factor("Original"), r = oe["cor"], r_lo = NA, r_hi = NA), .) %>%
+  mutate(across(c(r, r_lo, r_hi), ~ round(.x, 3))) %>%
+  rename(`Lower 95%` = r_lo, `Upper 95%` = r_hi) %>%
+  knitr::kable()
+```
+
+### Does weighting change the bias? (paired test)
+
+The unadjusted and weighted estimates come from the same bootstrap resamples. So the per-draw difference (weighted − unadjusted) tests whether weighting changed the estimate. The imputed estimates come from different resamples, so they are compared with the others only through their intervals above.
+
+```{r paired-weighting}
+d_w = res_w$draws$weighted - res_w$draws$unadjusted
+bind_rows(lapply(stat_levels, function(s) .mean_qi_pd(d_w[, s]) %>% mutate(stat = s))) %>%
+  mutate(
+    Statistic = stat_labels[stat],
+    across(c(y, ymin, ymax), ~ ifelse(str_starts(stat, "var"), round(100 * .x, 1), round(.x, 3))),
+    p = ifelse(pval < .001, "< .001", sprintf("%.3f", pval))
+  ) %>%
+  select(Statistic, `Weighted − unadjusted` = y, Lower = ymin, Upper = ymax, p) %>%
+  knitr::kable()
+```
+
+## Summary
+
+```{r summary-text}
+#| results: asis
+
+get = function(m, s) summ %>% filter(method == m, stat == s)
+u_cor = get("Unadjusted", "cor"); w_cor = get("Weighted", "cor")
+txt = paste0(
+  "- **Unadjusted:** attrition on the Y26 web test changes the correlation by ", sprintf("%.3f", u_cor$y),
+  " [", sprintf("%.3f", u_cor$ymin), ", ", sprintf("%.3f", u_cor$ymax), "] (from ", sprintf("%.3f", oe["cor"]),
+  " to ", sprintf("%.3f", oe["cor"] + u_cor$y), "), and shifts the means of cognitive ability and the EA PGS by ",
+  sprintf("%.2f", get("Unadjusted", "smd_lcg")$y), " and ", sprintf("%.2f", get("Unadjusted", "smd_pgs")$y), " SD.\n",
+  "- **Weighting:** correlation bias ", sprintf("%.3f", w_cor$y), " [", sprintf("%.3f", w_cor$ymin), ", ", sprintf("%.3f", w_cor$ymax), "]; ",
+  "mean bias ", sprintf("%.2f", get("Weighted", "smd_lcg")$y), " (cognitive ability) and ", sprintf("%.2f", get("Weighted", "smd_pgs")$y), " SD (EA PGS).\n"
+)
+if (has_imp) {
+  i_cor = get("Imputed", "cor")
+  txt = paste0(txt,
+    "- **Imputation:** correlation bias ", sprintf("%.3f", i_cor$y), " [", sprintf("%.3f", i_cor$ymin), ", ", sprintf("%.3f", i_cor$ymax), "]; ",
+    "mean bias ", sprintf("%.2f", get("Imputed", "smd_lcg")$y), " (cognitive ability) and ", sprintf("%.2f", get("Imputed", "smd_pgs")$y), " SD (EA PGS).\n")
+}
+cat(txt)
+```
+
+The numbers above are filled in from the results files. See the main table for the % reduction in absolute bias per statistic.
+
+## Auxiliary variables used in the imputation
+
+quickpred selected `r length(aux_sel$selected)` of `r length(aux_sel$candidates)` candidate auxiliary columns (twin and co-twin versions counted separately). Each focal variable's imputation model also includes the other three focal variables. The table shows which selected auxiliary variables predict each focal variable (✓). It covers the twin's versions only; the co-twin rows are similar.
+
+```{r aux-table}
+pm = aux_sel$predictor_matrix
+sel = aux_sel$selected
+tibble(
+  Variable = sel,
+  Label    = label_of(sel),
+  `→ cognitive ability (twin)` = ifelse(pm["lcg1", sel] == 1, "✓", ""),
+  `→ EA PGS (twin)`            = ifelse(pm["pgs_ea1", sel] == 1, "✓", ""),
+  `→ cognitive ability (co-twin)` = ifelse(pm["lcg2", sel] == 1, "✓", ""),
+  `→ EA PGS (co-twin)`            = ifelse(pm["pgs_ea2", sel] == 1, "✓", "")
+) %>%
+  arrange(Variable) %>%
+  knitr::kable()
+```
+
+Predictors per focal variable (auxiliary + focal): `r paste(names(aux_sel$n_predictors), aux_sel$n_predictors, sep = " = ", collapse = ", ")`.
+
+Note that some selected variables come from waves *after* Y12 (e.g. Y16 GCSE, Y18 UCAS points, Y21 and Y26 questionnaire qualifications). They are observed only for twins who took part in those waves, which overlap with the Y26 web test sample. quickpred's minimum usable-cases rule (≥ 25% observed among cases where the focal variable is missing) keeps only those that carry real information for the attritioned twins. As in RQ3, auxiliary variables keep their original missing data, which mice imputes along with the focal variables.
+
+## Imputation diagnostics
+
+```{r convergence}
+#| eval: !expr '!is.null(diag_i)'
+#| fig-height: 9
+#| fig-width: 10
+
+cs = diag_i$chain_stats %>%
+  filter(variable %in% c("lcg1", "pgs_ea1")) %>%
+  mutate(variable = recode(variable, lcg1 = "Cognitive ability (twin)", pgs_ea1 = "EA PGS (twin)"))
+
+ggplot(cs, aes(x = iteration, y = value, group = imputation)) +
+  geom_line(alpha = .05) +
+  facet_grid(stat + variable ~ group, scales = "free_y") +
+  labs(x = "Iteration", y = "Mean / variance of imputed values", title = "Trace plots: one line per imputation (chain)") +
+  theme_bw(base_size = 9)
+```
+
+The chains converge if, after the first few iterations, the lines mix and show no trend. As a numerical check, the potential scale reduction factor (R̂) is computed over the second half of the chains (iterations 38–75, 250 chains). Values close to 1 (e.g. < 1.05) indicate convergence.
+
+```{r rhat}
+#| eval: !expr '!is.null(diag_i)'
+
+rhat = function(value, chain) {
+  n  = length(value) / length(unique(chain))
+  cm = tapply(value, chain, mean)
+  cv = tapply(value, chain, stats::var)
+  W  = mean(cv)
+  B  = n * stats::var(cm)
+  sqrt(((n - 1) / n * W + B / n) / W)
+}
+
+half = ceiling(diag_i$number_iterations / 2)
+
+diag_i$chain_stats %>%
+  filter(iteration > half) %>%
+  group_by(group, variable, stat) %>%
+  summarise(rhat = rhat(value, imputation), .groups = "drop") %>%
+  mutate(rhat = round(rhat, 3)) %>%
+  pivot_wider(names_from = stat, values_from = rhat, names_prefix = "R̂ ") %>%
+  knitr::kable()
+```
+
+```{r logged-events}
+#| eval: !expr '!is.null(diag_i)'
+
+# mice logged events: predictors removed from individual models (e.g. as collinear or constant).
+# Expected: the cohort dummies, which are constant among twins with data on early cognitive measures
+diag_i$logged_events %>%
+  group_by(dep, meth, out) %>%
+  summarise(groups = paste(unique(group), collapse = ", "), .groups = "drop") %>%
+  knitr::kable()
+```
+
+## Weight diagnostics
+
+```{r weights}
+res_w$draws$weights_summary %>%
+  as_tibble() %>%
+  pivot_longer(everything(), names_to = "model", values_to = "max_weight") %>%
+  group_by(model) %>%
+  summarise(
+    median = median(max_weight),
+    p2.5   = quantile(max_weight, .025),
+    p97.5  = quantile(max_weight, .975)
+  ) %>%
+  mutate(model = recode(model, max_w_lcg = "Cognitive ability", max_w_pgs = "EA PGS", max_w_both = "Both (correlation)")) %>%
+  knitr::kable(digits = 2, caption = "Largest weight per bootstrap draw (after truncation at the 99th percentile)")
+```
+
+## Run information
+
+```{r run-info}
+tibble(
+  Analysis = c("Unadjusted + weighted", "Imputed"),
+  `Bootstrap draws` = c(res_w$B, if (has_imp) nrow(res_i$draws) else NA),
+  `Imputations` = c(NA, if (has_imp) res_i$number_imputations else NA),
+  Created = c(format(res_w$created), if (has_imp) format(res_i$created) else NA)
+) %>% knitr::kable()
+```

@@ -1,0 +1,252 @@
+---
+title: "S14A PGS: do polygenic scores predict participation?"
+format:
+  html:
+    embed-resources: true
+    fig-width: 8
+    fig-height: 8
+    code-link: true
+    code-fold: true
+    code-tools: true
+    df-print: paged
+    toc: true
+    grid:
+      body-width: 900px
+    include-after-body:
+      text: |
+        <script>
+        document.querySelectorAll('a[href]').forEach(function(a){
+          var href = a.getAttribute('href') || '';
+          if (!href.startsWith('#') && !a.getAttribute('target')) {
+            a.setAttribute('target', '_blank');
+          }
+        });
+        </script>
+editor: source
+editor_options:
+  chunk_output_type: console
+---
+
+## Description
+
+In this (non-preregistered) analysis, added in response to reviewer comments, we extend research question 1 to the genotyped sample (twins of White ethnic origin) and test whether 12 polygenic scores (PGS) predict participation at each follow-up wave. For each wave we fit logistic regressions of participation (one row per twin) on:
+
+1. **PGS models**: one PGS at a time, plus sex and the first 10 genetic principal components (PCs).
+2. **Adjusted models**: as above, plus all baseline predictors from research question 1. If a PGS still predicts participation after adjusting for the baseline predictors, missingness is not at random given those predictors (relevant to whether the baseline variables are sufficient auxiliary variables).
+3. **Joint models**: whether all 12 PGS together improve prediction of participation (AUC, McFadden's R², joint Wald test) beyond sex and PCs, and beyond the baseline predictors.
+
+PGS are residualised on PCs 1-10 and standardised, so effects are per SD of the PGS. Missing baseline predictors were singly imputed at the family level, as in research question 1. Standard errors are cluster-robust (CR2, clustered by family). Results come from `14_pgs_A_participation.R`; see `PGS_ANALYSIS_NOTES.txt` for the decisions behind the analysis.
+
+In this document, p values are adjusted for the false discovery rate (FDR; Benjamini-Hochberg) across the 12 PGS within each model and wave (the script also stores Holm-adjusted p values).
+
+## Load Data
+
+```{r}
+#| label: load-data
+#| output: false
+
+source("14_pgs_0_prepare.R")
+
+a_results = readRDS(file.path("results", "14_pgs_A_participation.Rds"))
+
+waves_labels = a_results$waves_labels
+
+model_labels = c(pgs = "Sex + PCs", adjusted = "Sex + PCs + baseline predictors")
+
+a_single = a_results$single %>%
+  group_by(model, outcome) %>%
+  mutate(p_fdr = p.adjust(p, method = "BH")) %>%                                # Benjamini-Hochberg FDR across the 12 PGS within each model and wave
+  ungroup() %>%
+  mutate(
+    wave        = factor(wave, levels = waves_labels),
+    pgs_label   = factor(pgs_label, levels = pgs_order),
+    model_label = factor(model_labels[model], levels = model_labels)
+  )
+
+a_nested = a_results$nested %>%
+  mutate(wave = factor(wave, levels = waves_labels))
+
+testthat::test_that("Results have the expected size", {
+  testthat::expect_equal(nrow(a_single), 12 * 2 * length(waves_labels))
+  testthat::expect_equal(nrow(a_nested), 3 * length(waves_labels))
+  testthat::expect_false(anyNA(a_single$pgs_label))
+  testthat::expect_false(anyNA(a_single$wave))
+})
+
+## Formatting helpers
+fmt_ci = function(est, low, high, digits = 2) {
+  paste0(
+    sprintf(paste0("%.", digits, "f"), est), " [",
+    sprintf(paste0("%.", digits, "f"), low), ", ",
+    sprintf(paste0("%.", digits, "f"), high), "]"
+  )
+}
+
+fmt_p = function(p) ifelse(p < .001, "< .001", gsub("^0\\.", ".", sprintf("%.3f", p)))
+
+```
+
+## Sample
+
+```{r}
+#| label: sample
+
+tibble(
+  `Genotyped twins` = a_results$n_twins,
+  Families          = a_results$n_families
+) %>%
+  gt() %>%
+  tab_header(title = "Analysis sample")
+
+```
+
+## Single-PGS models
+
+### Average marginal effects
+
+Each cell shows the average marginal effect of a 1 SD higher PGS on the probability of participating, in percentage points. Bold black values are significant at p<sub>FDR</sub> < .05; other values are in small grey text.
+
+```{r}
+#| label: ame-heatmap
+#| fig-width: 11
+#| fig-height: 7
+
+ame_limit = max(abs(a_single$ame_pp))
+
+a_single %>%
+  mutate(cell_label = sprintf("%.1f", round(ame_pp, 1) + 0)) %>%
+  ggplot(aes(x = wave, y = fct_rev(pgs_label), fill = ame_pp)) +
+  geom_tile(colour = "white") +
+  geom_text(data = ~ filter(.x, p_fdr >= 0.05), aes(label = cell_label), size = 2.4, colour = "grey55") +
+  geom_text(data = ~ filter(.x, p_fdr <  0.05), aes(label = cell_label), size = 3.2, fontface = "bold", colour = "black") +
+  facet_wrap(~ model_label, ncol = 2) +
+  scale_fill_gradient2(low = "#2166ac", mid = "white", high = "#d73027", midpoint = 0,
+                       limits = c(-ame_limit, ame_limit)) +
+  labs(x = NULL, y = NULL, fill = "AME (pp per SD)") +
+  theme_minimal() +
+  theme(
+    axis.text.x     = element_text(angle = 45, hjust = 1),
+    panel.grid      = element_blank(),
+    strip.text      = element_text(face = "bold"),
+    legend.position = "bottom"
+  )
+
+save_plot("14_pgs_A_ame_heatmap", width = 11, height = 7)
+
+```
+
+[📊 View Full Resolution Plot (PNG)](plots/pngs/14_pgs_A_ame_heatmap.png)
+
+### Odds ratios
+
+```{r}
+#| label: or-forest
+#| fig-width: 12
+#| fig-height: 10
+
+a_single %>%
+  mutate(significant = ifelse(p_fdr < 0.05, "p[FDR] < .05", "n.s.")) %>%
+  ggplot(aes(x = or, y = fct_rev(pgs_label), colour = model_label)) +
+  geom_vline(xintercept = 1, linetype = "dashed", colour = "grey50") +
+  geom_errorbarh(aes(xmin = or_low, xmax = or_high), height = 0, position = position_dodge(width = 0.6)) +
+  geom_point(aes(shape = significant), size = 2, position = position_dodge(width = 0.6)) +
+  scale_shape_manual(values = c("n.s." = 1, "p[FDR] < .05" = 16), name = NULL) +
+  scale_x_log10() +
+  facet_wrap(~ wave, ncol = 4) +
+  labs(x = "Odds ratio per SD of PGS (log scale)", y = NULL, colour = "Covariates") +
+  theme_bw() +
+  theme(legend.position = "bottom", strip.text = element_text(face = "bold"))
+
+save_plot("14_pgs_A_or_forest", width = 12, height = 10)
+
+```
+
+[📊 View Full Resolution Plot (PNG)](plots/pngs/14_pgs_A_or_forest.png)
+
+### Table
+
+```{r}
+#| label: single-table
+
+single_table = function(model_name, title) {
+  a_single %>%
+    filter(model == model_name) %>%
+    arrange(pgs_label, wave) %>%
+    transmute(
+      pgs_label,
+      wave,
+      value = paste0(fmt_ci(ame_pp, ame_pp_low, ame_pp_high, digits = 1), ifelse(p_fdr < 0.05, "*", ""))
+    ) %>%
+    pivot_wider(names_from = wave, values_from = value) %>%
+    rename(PGS = pgs_label) %>%
+    gt() %>%
+    tab_header(title = title) %>%
+    tab_style(style = cell_text(size = px(11)), locations = list(cells_body(), cells_column_labels())) %>%
+    tab_footnote(md("Average marginal effect of a 1 SD higher PGS on the probability of participation (percentage points), with 95% CIs. * p<sub>FDR</sub> < .05 (12 PGS within each wave)."))
+}
+
+single_table("pgs",      "PGS models (sex + PCs)")
+single_table("adjusted", "Adjusted models (sex + PCs + baseline predictors)")
+
+```
+
+## Joint models: do the PGS add to prediction?
+
+```{r}
+#| label: nested-table
+
+a_nested %>%
+  arrange(wave) %>%
+  transmute(
+    wave,
+    comparison,
+    `AUC (base)`     = sprintf("%.3f", auc_base),
+    `AUC (full)`     = sprintf("%.3f", auc_full),
+    `ΔAUC`           = sprintf("%.3f", delta_auc),
+    `ΔR² (McFadden)` = sprintf("%.4f", delta_r2),
+    `Wald χ²`        = sprintf("%.1f", wald_chisq),
+    df               = wald_df,
+    p                = fmt_p(wald_p)
+  ) %>%
+  gt(groupname_col = "comparison", rowname_col = "wave") %>%
+  tab_style(style = cell_text(size = px(11)), locations = list(cells_body(), cells_column_labels(), cells_stub(), cells_row_groups())) %>%
+  tab_footnote("Base and full models are nested; the Wald test (cluster-robust) jointly tests all added terms. AUC and McFadden's R² are in-sample.")
+
+```
+
+```{r}
+#| label: nested-plot
+#| fig-width: 9
+#| fig-height: 5
+
+a_nested %>%
+  ggplot(aes(x = wave, y = delta_auc, colour = comparison, group = comparison)) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  geom_line() +
+  geom_point(size = 2) +
+  labs(x = NULL, y = "Increase in AUC", colour = NULL) +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "bottom") +
+  guides(colour = guide_legend(ncol = 1))
+
+save_plot("14_pgs_A_delta_auc", width = 9, height = 5)
+
+```
+
+[📊 View Full Resolution Plot (PNG)](plots/pngs/14_pgs_A_delta_auc.png)
+
+## Summary counts
+
+```{r}
+#| label: summary-counts
+
+a_single %>%
+  transmute(wave, analysis = as.character(model_label), p, p_fdr) %>%
+  group_by(analysis, wave) %>%
+  summarise(value = paste0(sum(p < 0.05), " / ", sum(p_fdr < 0.05)), .groups = "drop") %>%
+  pivot_wider(names_from = wave, values_from = value) %>%
+  gt(rowname_col = "analysis") %>%
+  tab_style(style = cell_text(size = px(11)), locations = list(cells_body(), cells_column_labels(), cells_stub())) %>%
+  tab_footnote("Number of PGS (of 12) with uncorrected p < .05 / FDR-adjusted p < .05.")
+
+```
